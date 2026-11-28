@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"text/tabwriter"
 	"time"
 
 	"github.com/rif223/tsbox"
@@ -195,6 +196,53 @@ func emitCmd(args []string) int {
 		fmt.Printf("delivered to %d script(s)\n", n)
 		if n == 0 {
 			fmt.Fprintln(os.Stderr, "no script has subscribed (inbox.on / on(sdk, event, ...))")
+		}
+		return 0
+	})
+}
+
+// health [--script s] [--json] <box>: run the health checks now. Exit code 0 only if every script passed.
+func healthCmd(args []string) int {
+	fs := flag.NewFlagSet("health", flag.ContinueOnError)
+	script := fs.String("script", "", "only this script (default: all scripts of the box)")
+	asJSON := fs.Bool("json", false, "output as JSON")
+	usageFor(fs, "health [--script name] [--json] <box>")
+	pos, ok := parsePos(fs, args, 1, 1)
+	if !ok {
+		return 2
+	}
+	box := pos[0]
+	return withClient(func(ctx context.Context, c *client.Client) int {
+		res, err := c.CheckHealth(ctx, box, *script)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "tsbox health %s: %v\n", box, err)
+			return 1
+		}
+		if *asJSON {
+			printJSON(res)
+		} else {
+			w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+			fmt.Fprintln(w, "SCRIPT\tRESULT\tTOOK\tHEALTH\tFAILING\tMESSAGE")
+			for _, r := range res {
+				took, state, streak := "-", "-", "-"
+				if r.Result == "ok" || r.Result == "fail" {
+					took = (time.Duration(r.TookMs) * time.Millisecond).String()
+				}
+				if r.Health != nil {
+					state, streak = string(r.Health.State), fmt.Sprint(r.Health.FailingStreak)
+				}
+				msg := r.Message
+				if msg == "" {
+					msg = "-"
+				}
+				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", r.Script, r.Result, took, state, streak, trunc(msg, 80))
+			}
+			w.Flush()
+		}
+		for _, r := range res {
+			if r.Result != "ok" {
+				return 1
+			}
 		}
 		return 0
 	})

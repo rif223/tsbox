@@ -32,6 +32,7 @@ func (d *Daemon) routes() http.Handler {
 	m.HandleFunc("POST /v1/boxes/{name}/restart", d.hRestart)
 	m.HandleFunc("PUT /v1/boxes/{name}", d.hUpdate)
 	m.HandleFunc("POST /v1/boxes/{name}/emit", d.quick(d.hEmit))
+	m.HandleFunc("POST /v1/boxes/{name}/health", d.hHealth) // waits up to the check's timeout: not quick
 	m.HandleFunc("DELETE /v1/boxes/{name}", d.hRemove)
 	m.HandleFunc("GET /v1/boxes/{name}/logs", d.hLogs)
 	m.HandleFunc("GET /v1/stats", d.hStats)

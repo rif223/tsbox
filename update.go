@@ -28,6 +28,12 @@ func (e *Engine) Update(ctx context.Context, spec BoxSpec, grace time.Duration) 
 	if err := e.checkQuota(spec, false); err != nil {
 		return nil, err
 	}
+	e.mu.Lock()
+	err := e.routeConflictLocked(spec) // before the old box stops
+	e.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
 	wasRunning := !old.terminal()
 	// The resources too, before the old box stops: otherwise Start below fails on the quota and the old
 	// box only comes back through the rollback (a restart). The box itself is not counted (same name).

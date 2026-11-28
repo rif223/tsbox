@@ -21,7 +21,7 @@ Needs [Deno](https://deno.com) 2.9 (`deno` in `PATH` or `TSBOX_DENO`).
 
 ```bash
 # Linux amd64 (other systems: pick the matching archive; Windows: .zip)
-V=0.4.1
+V=0.5.0
 curl -fLO "https://github.com/rif223/tsbox/releases/download/v$V/tsbox_${V}_linux_amd64.tar.gz"
 curl -fLO "https://github.com/rif223/tsbox/releases/download/v$V/SHA256SUMS"
 sha256sum --check --ignore-missing SHA256SUMS
@@ -92,6 +92,7 @@ tsbox inspect bot                                    # JSON without secret value
 tsbox update bot                                     # rebuild from the changed files, then swap (old one runs until the build passed)
 tsbox update --mem 256Mi --entry bot2.ts bot         # … or with new limits, entry, params, or --spec box.json
 tsbox emit bot reload '{"force":true}'               # message to the scripts (@tsbox/inbox)
+tsbox health bot                                     # run the health checks now (exit code 1 if one fails)
 tsbox events --since 1h
 tsbox up -d · tsbox down                             # project from tsbox.json (several boxes)
 tsbox doctor                                         # runsc, cgroup v2, rootfs, Deno, daemon, isolation?
@@ -113,13 +114,15 @@ usable only after a test sandbox started; it switches to its kvm platform by its
 tsbox run <script.ts> [--mem 128Mi] [--cpu 0.5] [--pids 64] [--start-cpu 0] box
                       [--heap 64Mi] [--rss 0] [--threads 32]              script
                       [--timeout 0] [--watchdog 10s] [--restart no|on-failure[:n]|always]
+                      [--health-interval 30s] [--health-timeout 5s] [--health-retries 3]
+                      [--health-start-period 0] [--on-unhealthy none|restart]
                       --driver gvisor|firecracker|dev [--profile default] [--params '{"k":1}' | --params-file p.json] [-q] [-d [--rm]] [--name box]
 ```
 
 | Exit code | Meaning |
 |---|---|
 | the script's code | regular end (`Deno.exit(n)`; unhandled error ⇒ 1) |
-| 137 | limit exceeded: `rss`, `threads`, `heap`, `oom`, `watchdog`, `timeout` |
+| 137 | limit exceeded: `rss`, `threads`, `heap`, `oom`, `watchdog`, `timeout`; or `unhealthy` (`--on-unhealthy restart`) |
 | 126 | `integrity` (artifact changed) or `protocol` (invalid bytes on stdout) |
 | 125 | error of tsbox or tsboxd (build, start) |
 | 2 | wrong input: unknown flag, invalid value, missing script (also for all other commands) |
@@ -134,11 +137,21 @@ or subscribes to events.
 ## In the script: `@tsbox/core`
 
 ```ts
-import { call, keepAlive, on, ready, script, SdkError } from "@tsbox/core";
+import { call, health, keepAlive, on, ready, script, SdkError } from "@tsbox/core";
 console.log(script.name, script.params);  // console.* and Deno.stdout end up in the log
+health(() => ws.connected || "websocket disconnected");  // health check: void/true = healthy, false/text/throw = not
 ```
 
-Bundled SDKs (`--sdk <name>`): `log`, `kv`, `http`, `inbox`, `cron` and the template `echo`.
+**Health checks:** the watchdog only notices a blocked event loop. A script whose loop runs but that no longer
+does its work registers `health()`; tsbox calls it every 30 s (`--health-interval`), a check fails without an
+answer within 5 s (`--health-timeout`), and after 3 failed checks in a row (`--health-retries`) the script is
+`unhealthy`: shown in `tsbox ps` and `inspect`, as the events `script_unhealthy` / `script_healthy` and in the
+metrics. `--on-unhealthy restart` also ends the script (reason `unhealthy`, exit code 137) and the restart
+policy applies; `--health-start-period 1m` ignores failures right after the start. In `tsbox.json`:
+`"health": { "interval": "30s", "onUnhealthy": "restart" }` per script. `tsbox health <box>` runs the checks
+at once and shows the result (`POST /v1/boxes/{name}/health`, `Box.CheckHealth`, `client.CheckHealth`).
+
+Bundled SDKs (`--sdk <name>`): `log`, `kv`, `http`, `inbox`, `cron`, `serve` and the template `echo`.
 
 ```ts
 import { kv } from "@tsbox/kv";        // per-script store: versions, counters, TTL, paging
@@ -152,10 +165,28 @@ inbox.on((m) => inbox.send("ack", m.topic));
 
 import { cron } from "@tsbox/cron";    // --grant 'cron:schedule=nightly=0 3 * * *' --grant 'cron:schedule=@every 5m'
 cron.on("nightly", () => cleanup());
+
+import { serve } from "@tsbox/serve";  // incoming HTTP through tsboxd: --grant serve:host=bot or serve:path=/hooks/bot
+serve(async (req) => Response.json({ ok: true, got: await req.json() }));
 ```
+
+**Incoming HTTP (`@tsbox/serve`):** the box still has no network. tsboxd listens
+(`tsbox daemon --serve-addr 127.0.0.1:8080 --serve-domain boxes.localhost`), a request on the route the operator
+granted becomes an event of one script of the box (in turn, if several called `serve()`), and the script's
+`Response` goes back. Host routes (`--grant serve:host=bot` → `http://bot.boxes.localhost:8080/`) are the default
+choice; path routes (`--grant serve:path=/hooks/bot`) share one origin, so tsboxd removes `Set-Cookie` and sets
+`Content-Security-Policy: sandbox` there. Bodies at most 512 KiB, answer within 30 s (`--sdk-config
+serve:timeout=10s`), 50 requests/s and 16 at a time per box (`rate`, `burst`, `concurrency`), optional
+`--sdk-config serve:token=env:BOT_TOKEN` (then only `Authorization: Bearer …` gets through). Errors: 404 no route,
+401, 413, 429, 501 (WebSocket), 503 (box not serving, busy), 504 (no answer). No TLS, WebSockets or streaming:
+put a reverse proxy such as Caddy in front for TLS, and never on the same origin as the API or Boxhand.
 
 ## Operating tsboxd for several users
 
+- **Incoming HTTP:** `tsbox daemon --serve-addr` / `TSBOX_SERVE_ADDR` (off by default, own listener, never the
+  API) and `--serve-domain` / `TSBOX_SERVE_DOMAIN`. A route belongs to one box: a second box with the same host
+  or an overlapping path is refused (`conflict`, HTTP 409). `Engine.HTTPHandler(tsbox.ServeOptions{Domain: …})`
+  for embedding applications; `Engine.ServeRoutes`, `Engine.ServeCounts`.
 - **Metrics:** `GET /v1/metrics` (Prometheus) on the socket; `tsbox daemon --metrics-addr 127.0.0.1:9464`
   additionally serves only `/metrics` over TCP (box names, states, RAM/CPU, restarts, SDK calls by result).
 - **Tenant quotas:** `tsbox daemon --tenant-label tenant --tenant-quota boxes=10,memory=2Gi,cpu=4` groups boxes by

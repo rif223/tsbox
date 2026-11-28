@@ -67,6 +67,16 @@ type Script struct {
 	Params  json.RawMessage `json:"params,omitempty"`
 	Restart string          `json:"restart,omitempty"`
 	Limits  *ScriptLimits   `json:"limits,omitempty"`
+	Health  *Health         `json:"health,omitempty"`
+}
+
+// Health is the health check of a script (all fields optional; an empty object turns it on with the defaults).
+type Health struct {
+	Interval    Duration `json:"interval,omitempty"`
+	Timeout     Duration `json:"timeout,omitempty"`
+	Retries     int      `json:"retries,omitempty"`
+	StartPeriod Duration `json:"startPeriod,omitempty"`
+	OnUnhealthy string   `json:"onUnhealthy,omitempty"` // none | restart
 }
 
 // ScriptLimits of a script. Watchdog "0" turns it off.
@@ -314,6 +324,10 @@ func (b Box) spec(name, dir string) (tsbox.BoxSpec, error) {
 					ss.Limits.Watchdog = -1
 				}
 			}
+		}
+		if h := sc.Health; h != nil {
+			ss.Health = &tsbox.HealthCheck{Interval: h.Interval.Duration, Timeout: h.Timeout.Duration, Retries: h.Retries,
+				StartPeriod: h.StartPeriod.Duration, OnUnhealthy: tsbox.HealthAction(h.OnUnhealthy)}
 		}
 		if st, err := os.Stat(ss.Entry); err != nil {
 			return s, fmt.Errorf("script %q: entry %s not found", n, sc.Entry)

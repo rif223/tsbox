@@ -103,6 +103,9 @@ func (d *Daemon) update(ctx context.Context, r *record, spec tsbox.BoxSpec, env 
 		if errors.Is(err, tsbox.ErrQuotaExceeded) {
 			return &client.Error{Status: 409, Code: "quota", Message: err.Error()}
 		}
+		if errors.Is(err, tsbox.ErrRouteConflict) {
+			return &client.Error{Status: 409, Code: "conflict", Message: err.Error()}
+		}
 		return invalid(err)
 	}
 	r.mu.Lock()
@@ -204,4 +207,34 @@ func (d *Daemon) hEmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, client.EmitResult{Delivered: n})
+}
+
+// hHealth runs a health check now (POST /v1/boxes/{name}/health[?script=name]) and returns the results.
+func (d *Daemon) hHealth(w http.ResponseWriter, r *http.Request) {
+	rec, err := d.get(r.PathValue("name"))
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	rec.mu.Lock()
+	b := rec.box
+	rec.mu.Unlock()
+	notRunning := &client.Error{Status: 409, Code: "not_running", Message: fmt.Sprintf("box %q is not running", rec.name)}
+	if b == nil {
+		writeErr(w, notRunning)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Minute) // bounded by the scripts' timeouts (≤ interval)
+	defer cancel()
+	res, err := b.CheckHealth(ctx, r.URL.Query().Get("script"))
+	switch {
+	case errors.Is(err, tsbox.ErrNotRunning):
+		writeErr(w, notRunning)
+	case errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded):
+		writeErr(w, &client.Error{Status: 504, Code: "timeout", Message: "health check did not finish"})
+	case err != nil:
+		writeErr(w, &client.Error{Status: 400, Code: "invalid", Message: err.Error()})
+	default:
+		writeJSON(w, 200, res)
+	}
 }

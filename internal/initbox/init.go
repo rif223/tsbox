@@ -141,6 +141,10 @@ func (s *initState) readHost(r io.Reader) error {
 					p.deliver(&proto.Frame{T: proto.TEvent, SDK: f.SDK, Name: f.Name, P: f.P})
 				}
 			}
+		case proto.THealthProbe:
+			if p := s.get(f.SID); p != nil {
+				p.deliver(&proto.Frame{T: proto.THealthProbe, ID: f.ID})
+			}
 		case proto.TPing:
 			s.out.send(&proto.Frame{T: proto.TPong, ID: f.ID})
 		default:

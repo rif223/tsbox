@@ -5,6 +5,36 @@ versions are the tags `v<version>` (see CONTRIBUTING.md, Releases).
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-11-28
+
+### Added
+
+- **Health checks:** a script registers `health(() => …)` from `@tsbox/core` (nothing or `true` = healthy;
+  `false`, a text with the reason or an exception = failed). tsbox asks it every `interval` (default 30 s); a
+  check without an answer within `timeout` (5 s) fails as well, and after `retries` (3) failed checks in a row
+  the script is `unhealthy`; one passed check makes it healthy again, failures within `startPeriod` after the
+  start do not count. With `onUnhealthy: restart` the script is ended with the new exit reason `unhealthy`
+  (a failure: restart policy, backoff and circuit breaker apply; `tsbox run` exits with 137). Configured with
+  `ScriptSpec.Health` (`HealthCheck`), `"health"` per script in `tsbox.json` and `tsbox run --health-interval
+  --health-timeout --health-retries --health-start-period --on-unhealthy`; a handler without a configuration is
+  checked with the defaults and only reported. Visible as `ScriptStatus.Health`, in `tsbox ps` (e.g.
+  `running (unhealthy)`), as the events `script_unhealthy` / `script_healthy` and the metrics
+  `tsbox_script_healthy` and `tsbox_script_health_failing_streak`. Protocol: the frames `health_probe` and
+  `health`.
+- **@tsbox/serve, incoming HTTP without network in the box:** `tsbox daemon --serve-addr 127.0.0.1:8080
+  --serve-domain boxes.localhost` (opt-in, own listener) forwards requests on the route the operator granted
+  (`--grant serve:host=bot` → `bot.boxes.localhost`, or `--grant serve:path=/hooks/bot`) to a script that called
+  `serve(handler)` (standard `Request` and `Response`; several scripts in turn). Limits per box from the SDK
+  configuration: body 512 KiB, answer within 30 s, 50 requests/s (burst 100), 16 at a time, optional Bearer
+  `token`. Hop-by-hop and `X-Forwarded-*` headers are replaced by tsboxd; path routes lose `Set-Cookie` and get
+  `Content-Security-Policy: sandbox`. Routes are unique per engine (`ErrRouteConflict`, HTTP 409 `conflict`).
+  Go: `Engine.HTTPHandler`, `Engine.ServeRoutes`, `Engine.ServeCounts`; metric `tsbox_serve_requests_total`.
+  No TLS, WebSockets or streaming yet.
+- **`tsbox health [--script name] [--json] <box>`** runs the health checks of a running box at once and shows
+  result, time to answer, health and reason per script; exit code 0 only if every script passed. The check
+  counts like a scheduled one. API: `POST /v1/boxes/{name}/health?script=`, Go: `Box.CheckHealth`,
+  `client.CheckHealth`.
+
 ## [0.4.1] - 2026-11-28
 
 ### Added

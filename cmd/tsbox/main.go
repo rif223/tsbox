@@ -62,6 +62,8 @@ func main() {
 		code = updateCmd(os.Args[2:])
 	case "emit":
 		code = emitCmd(os.Args[2:])
+	case "health":
+		code = healthCmd(os.Args[2:])
 	case "events":
 		code = eventsCmd(os.Args[2:])
 	case "up":
@@ -121,6 +123,7 @@ Commands:
   inspect <box>                  specification and status (without secrets)
   update [flags] <box>           rebuild a box from its changed files or a new spec, then swap it
   emit <box> <topic> [json]      send a message to the scripts of a box (@tsbox/inbox)
+  health [--script s] <box>      run the health checks of a box now
   events [--since]               follow events
   up [-d] / down                 start / remove a project from tsbox.json
   daemon [start|stop]            tsboxd in the foreground / start it in the background / end it
@@ -227,6 +230,11 @@ func run(args []string) int {
 	timeout := fs.Duration("timeout", 0, "run time limit (e.g. 30s; 0 = unlimited)")
 	watchdog := fs.Duration("watchdog", 10*time.Second, "end a blocked event loop after (0 = off)")
 	restart := fs.String("restart", "no", "restart policy: no | on-failure[:max] | always")
+	hInterval := fs.Duration("health-interval", 0, "check the script's health() handler every (default 30s; any --health-* flag turns the check on)")
+	hTimeout := fs.Duration("health-timeout", 0, "a health check fails without an answer within (default 5s)")
+	hRetries := fs.Int("health-retries", 0, "failed health checks in a row until unhealthy (default 3)")
+	hStart := fs.Duration("health-start-period", 0, "failed health checks after the start do not count during (default 0)")
+	onUnhealthy := fs.String("on-unhealthy", "", "when unhealthy: none (only report) | restart (end the script; --restart applies)")
 	drv := fs.String("driver", "", "driver of the box (required): gvisor | firecracker | dev (tsbox doctor lists the usable ones)")
 	detach := fs.Bool("d", false, "start in the background (tsboxd), print the box name")
 	autoRm := fs.Bool("rm", false, "with -d: remove the box after it ends")
@@ -291,6 +299,11 @@ func run(args []string) int {
 	if err != nil {
 		return bad("--restart: %v", err)
 	}
+	var health *tsbox.HealthCheck
+	if *hInterval != 0 || *hTimeout != 0 || *hRetries != 0 || *hStart != 0 || *onUnhealthy != "" {
+		health = &tsbox.HealthCheck{Interval: *hInterval, Timeout: *hTimeout, Retries: *hRetries, StartPeriod: *hStart,
+			OnUnhealthy: tsbox.HealthAction(*onUnhealthy)}
+	}
 	if *paramsFile != "" {
 		if *params != "" {
 			return bad("--params and --params-file exclude each other")
@@ -338,7 +351,7 @@ func run(args []string) int {
 	absRefs(uses)
 	spec := tsbox.BoxSpec{
 		Name: *name, Limits: limits, Restart: policy, SDKs: uses, Storage: *storage, Profile: *prof, Driver: *drv, Labels: labels,
-		Scripts: []tsbox.ScriptSpec{{Name: "main", Entry: entry, Limits: sl, Params: rawParams}},
+		Scripts: []tsbox.ScriptSpec{{Name: "main", Entry: entry, Limits: sl, Params: rawParams, Health: health}},
 	}
 	if err := spec.Validate(); err != nil {
 		return bad("%s", flagNames.Replace(err.Error()))
@@ -416,7 +429,10 @@ func run(args []string) int {
 var flagNames = strings.NewReplacer(
 	"box memory", "--mem", "box CPU", "--cpu", "box PIDs", "--pids", "start CPU", "--start-cpu",
 	`script "main": heap`, "--heap", `script "main": threads`, "--threads",
-	"invalid box name", "--name: invalid box name", "invalid storage area", "--storage: invalid storage area")
+	"invalid box name", "--name: invalid box name", "invalid storage area", "--storage: invalid storage area",
+	`script "main": health interval`, "--health-interval", `script "main": health timeout`, "--health-timeout",
+	`script "main": health retries`, "--health-retries", `script "main": negative health start period`,
+	"--health-start-period: negative", `script "main": health onUnhealthy`, "--on-unhealthy")
 
 // absRefs makes local SDK paths and file: secrets absolute (the daemon has a different working directory).
 func absRefs(uses []tsbox.SDKUse) {
@@ -525,6 +541,10 @@ func printEvent(ev tsbox.Event) bool {
 		fmt.Fprintf(os.Stderr, "tsbox: restarting %s in %s\n", ev.Script, ev.Detail)
 	case tsbox.EventCircuitOpen:
 		fmt.Fprintf(os.Stderr, "tsbox: %s is no longer restarted (%s)\n", ev.Script, ev.Detail)
+	case tsbox.EventScriptUnhealthy:
+		fmt.Fprintf(os.Stderr, "tsbox: %s is unhealthy: %s\n", ev.Script, ev.Detail)
+	case tsbox.EventScriptHealthy:
+		fmt.Fprintf(os.Stderr, "tsbox: %s is healthy again\n", ev.Script)
 	case tsbox.EventBoxQuarantined:
 		if strings.HasPrefix(ev.Detail, "memory limit of the box reached") {
 			fmt.Fprintf(os.Stderr, "tsbox: %s (raise --mem)\n", ev.Detail) // the script end already says "oom"

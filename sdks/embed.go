@@ -4,10 +4,10 @@ package sdks
 
 import "embed"
 
-// FS contains log/, kv/, http/, echo/, inbox/ and cron/.
+// FS contains log/, kv/, http/, echo/, inbox/, cron/ and serve/.
 //
-//go:embed log kv http echo inbox cron
+//go:embed log kv http echo inbox cron serve
 var FS embed.FS
 
 // Names are the bundled SDKs.
-var Names = []string{"log", "kv", "http", "echo", "inbox", "cron"}
+var Names = []string{"log", "kv", "http", "echo", "inbox", "cron", "serve"}

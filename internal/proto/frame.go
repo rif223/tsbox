@@ -32,6 +32,8 @@ const (
 	// host → init → script
 	TRet   = "ret"   // answer to call (SID, ID, P | Err)
 	TEvent = "event" // SDK event (SDK, Name, P; SIDs: recipients, host → init only)
+	// THealthProbe asks the script's health() handler (SID, ID); the script answers with THealth.
+	THealthProbe = "health_probe"
 	// host ⇄ init (box watchdog)
 	TPing = "ping"
 	TPong = "pong"
@@ -47,6 +49,9 @@ const (
 	TSub   = "sub"   // SDK, Events
 	TUnsub = "unsub" // SDK, Events
 	TStats = "stats" // self-report of the script (P: ScriptStats)
+	// THealth is the answer to a health_probe (ID, P: Health). ID 0 without a probe: the script registered a
+	// health() handler (the host then checks it with the defaults even without a configured check).
+	THealth = "health"
 	// script → init; init forwards only the first one of every start (host: starting → running)
 	TAlive = "alive" // event loop heartbeat (script watchdog)
 
@@ -64,18 +69,19 @@ var knownTypes = map[string]bool{
 	TStart: true, TStop: true, TRet: true, TEvent: true, TPing: true, TPong: true,
 	THello: true, TExit: true, TPStats: true,
 	TReady: true, TLog: true, TCall: true, TSub: true, TUnsub: true, TStats: true, TAlive: true,
+	THealthProbe: true, THealth: true,
 	TInit: true, TInitOK: true, TOpen: true, TOpened: true, TClose: true, TEmit: true,
 }
 
 // FromScript are the types a script process may send. Anything else is a protocol violation.
 var FromScript = map[string]bool{
-	TReady: true, TLog: true, TCall: true, TSub: true, TUnsub: true, TStats: true, TAlive: true,
+	TReady: true, TLog: true, TCall: true, TSub: true, TUnsub: true, TStats: true, TAlive: true, THealth: true,
 }
 
 // FromInit are the types the host accepts from init.
 var FromInit = map[string]bool{
 	THello: true, TExit: true, TPStats: true, TPong: true,
-	TReady: true, TLog: true, TCall: true, TSub: true, TUnsub: true, TStats: true, TAlive: true,
+	TReady: true, TLog: true, TCall: true, TSub: true, TUnsub: true, TStats: true, TAlive: true, THealth: true,
 }
 
 // Frame is deliberately flat so that Go and TypeScript agree without a schema generator.
@@ -140,6 +146,13 @@ type ProcStats struct {
 	RSS     int64  `json:"rss"`   // bytes, private (or VmRSS − baseline)
 	CPUNs   int64  `json:"cpuNs"` // total CPU time
 	Threads int    `json:"threads"`
+}
+
+// Health is the answer of a script to a health probe (untrusted). Status: "ok", "fail" (Msg says why) or
+// "none" (no health() handler registered).
+type Health struct {
+	Status string `json:"status"`
+	Msg    string `json:"msg,omitempty"`
 }
 
 // ScriptStats are reported by the script itself (untrusted, display only).

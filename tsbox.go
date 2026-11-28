@@ -22,7 +22,7 @@ import (
 // Version of tsbox. Release builds set it from the tag:
 //
 //	go build -ldflags "-X github.com/rif223/tsbox.Version=0.3.0" ./cmd/tsbox
-var Version = "0.4.1-dev"
+var Version = "0.5.0-dev"
 
 // Init runs the internal roles of the binary (tsbox-init in the box, UID switch, test probe) and then
 // exits the process. Otherwise it returns immediately. Must be at the beginning of main.
@@ -85,6 +85,44 @@ type RestartPolicy struct {
 	BackoffMax  time.Duration `json:"backoffMax"`  // default 60 s
 }
 
+// HealthAction is what happens when a script becomes unhealthy.
+type HealthAction string
+
+const (
+	HealthActionNone    HealthAction = "none"    // only report (status, event, metric)
+	HealthActionRestart HealthAction = "restart" // end the script (reason unhealthy); the restart policy applies
+)
+
+// HealthCheck asks the script's health() handler (@tsbox/core) every Interval. A check fails when the
+// handler reports a failure or does not answer within Timeout; after Retries failed checks in a row the
+// script is unhealthy, one passed check makes it healthy again. Failures within StartPeriod after the start
+// of a run do not count.
+type HealthCheck struct {
+	Interval    time.Duration `json:"interval"`              // default 30 s, at least 1 s
+	Timeout     time.Duration `json:"timeout"`               // default 5 s, at most Interval
+	Retries     int           `json:"retries"`               // default 3 (1 to 100)
+	StartPeriod time.Duration `json:"startPeriod,omitempty"` // default 0
+	OnUnhealthy HealthAction  `json:"onUnhealthy,omitempty"` // default none
+}
+
+// HealthState is the result of the health checks of a script run.
+type HealthState string
+
+const (
+	HealthStarting  HealthState = "starting"  // checked, no result yet
+	HealthHealthy   HealthState = "healthy"   // the last check passed
+	HealthUnhealthy HealthState = "unhealthy" // Retries checks in a row failed
+	HealthNone      HealthState = "none"      // a check is configured, but the script has no health() handler
+)
+
+// HealthStatus is the health of the current run of a script.
+type HealthStatus struct {
+	State         HealthState `json:"state"`
+	FailingStreak int         `json:"failingStreak"`       // failed checks in a row
+	LastCheck     time.Time   `json:"lastCheck,omitempty"` // end of the last check
+	LastError     string      `json:"lastError,omitempty"` // reason of the last failed check
+}
+
 // ScriptSpec describes a script of a box.
 type ScriptSpec struct {
 	Name    string          `json:"name"`             // [a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}
@@ -92,6 +130,9 @@ type ScriptSpec struct {
 	Params  json.RawMessage `json:"params,omitempty"` // JSON, at most MaxParams (MaxParamsWindows with dev on Windows)
 	Limits  ScriptLimits    `json:"limits"`
 	Restart *RestartPolicy  `json:"restart,omitempty"` // nil = the box's policy
+	// Health configures the health check of the script's health() handler. nil: checked with the defaults
+	// (only reported, never acted on) as soon as the script registers a handler.
+	Health *HealthCheck `json:"health,omitempty"`
 
 	debugExec []string // tests only: replaces the Deno invocation (escape simulation)
 }
@@ -132,7 +173,8 @@ const (
 	ReasonSpawnFailed  ExitReason = "spawn_failed"
 	ReasonKilled       ExitReason = "killed" // signal without a known reason
 	ReasonStopped      ExitReason = "stopped"
-	ReasonBoxHung      ExitReason = "box_hung" // box watchdog
+	ReasonUnhealthy    ExitReason = "unhealthy" // health check failed (onUnhealthy: restart)
+	ReasonBoxHung      ExitReason = "box_hung"  // box watchdog
 	ReasonBoxDied      ExitReason = "box_died"
 	ReasonBoxShutdown  ExitReason = "box_shutdown"
 )
@@ -198,6 +240,10 @@ const (
 	EventViolation       EventKind = "violation"
 	// EventScriptMessage: a script sent a message with @tsbox/inbox (Detail = topic, Payload = data).
 	EventScriptMessage EventKind = "script_message"
+	// EventScriptUnhealthy: the script became unhealthy (Detail: reason of the last failed check).
+	EventScriptUnhealthy EventKind = "script_unhealthy"
+	// EventScriptHealthy: an unhealthy script passed a check again.
+	EventScriptHealthy EventKind = "script_healthy"
 )
 
 // Event is an event for embedding applications (asynchronous, never blocks the engine).
@@ -230,6 +276,8 @@ type ScriptStatus struct {
 	Started  time.Time   `json:"started,omitempty"`
 	LastExit *ExitStatus `json:"lastExit,omitempty"`
 	SHA256   string      `json:"sha256"`
+	// Health of the current run; nil if it is not checked (no check configured and no health() handler).
+	Health *HealthStatus `json:"health,omitempty"`
 	// DroppedLogLines counts the log lines over the rate limit (20 lines/s, burst 100) since the box was
 	// created; each gap is also reported by a "log lines dropped" line in the log.
 	DroppedLogLines uint64 `json:"droppedLogLines,omitempty"`

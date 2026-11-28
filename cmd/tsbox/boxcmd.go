@@ -135,6 +135,9 @@ func psCmd(args []string) int {
 				up = since(b.Started)
 			}
 			state := string(b.State)
+			if h := worstHealth(b.Scripts); h != "" && running(b.State) {
+				state += " (" + string(h) + ")"
+			}
 			if b.Error != "" && !running(b.State) {
 				state += " (" + trunc(b.Error, 40) + ")"
 			} else if !running(b.State) && len(b.Scripts) == 1 && b.Scripts[0].LastExit != nil {
@@ -155,6 +158,19 @@ func psCmd(args []string) int {
 		w.Flush()
 		return 0
 	})
+}
+
+// worstHealth is the health shown by ps: unhealthy before starting before healthy; "" if nothing is checked
+// or a check has no handler.
+func worstHealth(scripts []tsbox.ScriptStatus) tsbox.HealthState {
+	rank := map[tsbox.HealthState]int{tsbox.HealthHealthy: 1, tsbox.HealthStarting: 2, tsbox.HealthUnhealthy: 3}
+	var worst tsbox.HealthState
+	for _, s := range scripts {
+		if s.Health != nil && rank[s.Health.State] > rank[worst] {
+			worst = s.Health.State
+		}
+	}
+	return worst
 }
 
 func trunc(s string, n int) string {

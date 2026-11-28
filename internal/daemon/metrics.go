@@ -123,6 +123,16 @@ func (d *Daemon) writeMetrics(ctx context.Context, w io.Writer) {
 			}
 			m.head("tsbox_script_up", "gauge", "1 if the script is starting, running or ready.")
 			m.val("tsbox_script_up", sup, "box", box, "script", sc.Name, "state", string(sc.State))
+			if sc.Health != nil {
+				m.head("tsbox_script_healthy", "gauge", "1 if the last health check passed (state: starting, healthy, unhealthy, none).")
+				hv := 0.0
+				if sc.Health.State == tsbox.HealthHealthy {
+					hv = 1
+				}
+				m.val("tsbox_script_healthy", hv, "box", box, "script", sc.Name, "state", string(sc.Health.State))
+				m.head("tsbox_script_health_failing_streak", "gauge", "Failed health checks in a row.")
+				m.val("tsbox_script_health_failing_streak", float64(sc.Health.FailingStreak), "box", box, "script", sc.Name)
+			}
 			m.head("tsbox_script_restarts_total", "counter", "Restarts of the script since the box started.")
 			m.val("tsbox_script_restarts_total", float64(sc.Restarts), "box", box, "script", sc.Name)
 			m.head("tsbox_script_log_lines_dropped_total", "counter", "Log lines over the rate limit (20/s, burst 100).")
@@ -162,6 +172,10 @@ func (d *Daemon) writeMetrics(ctx context.Context, w io.Writer) {
 		m.head("tsbox_sdk_calls_total", "counter", "Finished SDK calls by result (ok or error code).")
 		m.val("tsbox_sdk_calls_total", float64(c.Count), "box", c.Box, "sdk", c.SDK, "method", c.Method, "code", c.Code)
 	}
+	for _, c := range d.e.ServeCounts() {
+		m.head("tsbox_serve_requests_total", "counter", "Requests of @tsbox/serve by status code (499: the client went away).")
+		m.val("tsbox_serve_requests_total", float64(c.Count), "box", c.Box, "code", strconv.Itoa(c.Code))
+	}
 	for _, t := range d.e.Tenants() {
 		m.head("tsbox_tenant_boxes", "gauge", "Boxes of the tenant (engine-loaded).")
 		m.val("tsbox_tenant_boxes", float64(t.Boxes), "tenant", t.Tenant)
@@ -195,6 +209,25 @@ func (d *Daemon) serveMetrics(ctx context.Context, addr string) (func(), error) 
 		BaseContext: func(net.Listener) context.Context { return ctx }}
 	go func() { _ = srv.Serve(ln) }()
 	d.log.Info("metrics", "addr", ln.Addr().String())
+	return func() {
+		sctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		_ = srv.Shutdown(sctx)
+	}, nil
+}
+
+// serveHTTP serves incoming HTTP of @tsbox/serve on its own listener (never the API's).
+func (d *Daemon) serveHTTP(ctx context.Context, addr, domain string) (func(), error) {
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return nil, fmt.Errorf("serve address %s: %w", addr, err)
+	}
+	srv := &http.Server{Handler: d.e.HTTPHandler(tsbox.ServeOptions{Domain: domain}),
+		ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 60 * time.Second, WriteTimeout: 6 * time.Minute,
+		IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10,
+		BaseContext: func(net.Listener) context.Context { return ctx }}
+	go func() { _ = srv.Serve(ln) }()
+	d.log.Info("serve", "addr", ln.Addr().String(), "domain", domain)
 	return func() {
 		sctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		defer cancel()

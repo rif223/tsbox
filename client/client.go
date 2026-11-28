@@ -277,6 +277,17 @@ func (c *Client) Emit(ctx context.Context, name string, req EmitRequest) (int, e
 	return r.Delivered, err
 }
 
+// CheckHealth runs a health check of a running box now, for one script or all (""), and returns the
+// results (see tsbox.Box.CheckHealth). An older tsboxd without this API answers with HTTP 404.
+func (c *Client) CheckHealth(ctx context.Context, name, script string) ([]tsbox.HealthCheckResult, error) {
+	path := "/boxes/" + url.PathEscape(name) + "/health"
+	if script != "" {
+		path += "?script=" + url.QueryEscape(script)
+	}
+	var out []tsbox.HealthCheckResult
+	return out, c.call(ctx, http.MethodPost, path, nil, &out)
+}
+
 // KVNamespaces lists the namespaces of @tsbox/kv (storage area and script) that hold data. A daemon whose
 // store cannot list them answers with the code "not_supported"; an older tsboxd without this API with HTTP 404.
 func (c *Client) KVNamespaces(ctx context.Context) ([]kvstore.NamespaceInfo, error) {

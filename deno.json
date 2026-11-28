@@ -8,6 +8,7 @@
     "@tsbox/http": "./sdks/http/mod.ts",
     "@tsbox/inbox": "./sdks/inbox/mod.ts",
     "@tsbox/kv": "./sdks/kv/mod.ts",
-    "@tsbox/log": "./sdks/log/mod.ts"
+    "@tsbox/log": "./sdks/log/mod.ts",
+    "@tsbox/serve": "./sdks/serve/mod.ts"
   }
 }

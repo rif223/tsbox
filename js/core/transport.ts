@@ -13,6 +13,10 @@ const CALL_TIMEOUT_MS = 60_000;
 const ALIVE_INTERVAL_MS = 1_000;
 const STATS_INTERVAL_MS = 10_000;
 const MAX_LOG = 4096;
+const MAX_HEALTH_MSG = 512;
+
+/** Result of a health check handler: void/true = healthy, false or a text (the reason) = unhealthy. */
+export type HealthResult = void | boolean | string;
 
 /** Error of an SDK call. `code` is machine-readable (e.g. not_found, permission_denied). */
 export class SdkError extends Error {
@@ -52,6 +56,7 @@ export class Transport {
   #refed = false;
   #dec = new FrameDecoder();
   #stdoutLine = "";
+  #health: (() => HealthResult | Promise<HealthResult>) | undefined;
 
   /** Name and parameters of the script (passed by tsbox-init in argv, not secret). */
   readonly script: { readonly name: string; readonly params: unknown };
@@ -99,6 +104,34 @@ export class Transport {
 
   ready(): void {
     this.send({ t: "ready" });
+  }
+
+  health(fn: () => HealthResult | Promise<HealthResult>): () => void {
+    const first = !this.#health;
+    this.#health = fn;
+    if (first) this.send({ t: "health" }); // without id: a handler exists, the host starts checking
+    return () => {
+      if (this.#health === fn) this.#health = undefined;
+    };
+  }
+
+  async #probe(id: number): Promise<void> {
+    const fn = this.#health;
+    let p: { status: string; msg?: string };
+    if (!fn) {
+      p = { status: "none" };
+    } else {
+      try {
+        const r = await fn();
+        if (r === undefined || r === true) p = { status: "ok" };
+        else if (r === false) p = { status: "fail", msg: "health() returned false" };
+        else p = { status: "fail", msg: String(r) };
+      } catch (e) {
+        p = { status: "fail", msg: e instanceof Error ? `${e.name}: ${e.message}` : formatError(e) };
+      }
+    }
+    if (p.msg && p.msg.length > MAX_HEALTH_MSG) p.msg = p.msg.slice(0, MAX_HEALTH_MSG);
+    this.send({ t: "health", id, p });
   }
 
   call(sdk: string, m: string, p?: unknown, timeoutMs = CALL_TIMEOUT_MS): Promise<unknown> {
@@ -199,6 +232,10 @@ export class Transport {
       this.#sync();
       if (f.err) p.reject(new SdkError(f.err.code, f.err.msg));
       else p.resolve(f.p);
+      return;
+    }
+    if (f.t === "health_probe") {
+      void this.#probe(f.id ?? 0);
       return;
     }
     if (f.t === "event") {

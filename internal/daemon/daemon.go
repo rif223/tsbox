@@ -36,6 +36,9 @@ type Config struct {
 	// MetricsAddr additionally serves GET /metrics (Prometheus) on this TCP address ("" = only
 	// GET /v1/metrics on the socket).
 	MetricsAddr string
+	// ServeAddr serves incoming HTTP of @tsbox/serve on this TCP address ("" = off); ServeDomain is the
+	// domain of the host routes (<label>.<ServeDomain>).
+	ServeAddr, ServeDomain string
 }
 
 const (
@@ -149,6 +152,15 @@ func Run(ctx context.Context, cfg Config) error {
 			return err
 		}
 		defer stopMetrics()
+	}
+	if cfg.ServeAddr != "" {
+		stopServe, err := d.serveHTTP(baseCtx, cfg.ServeAddr, cfg.ServeDomain)
+		if err != nil {
+			_ = ln.Close()
+			_ = e.Close(context.Background())
+			return err
+		}
+		defer stopServe()
 	}
 	d.restore(baseCtx)
 	srvErr := make(chan error, 1)
@@ -406,6 +418,9 @@ func (d *Daemon) create(ctx context.Context, req client.CreateRequest, attached 
 		if errors.Is(err, tsbox.ErrQuotaExceeded) {
 			return nil, &client.Error{Status: 409, Code: "quota", Message: err.Error()}
 		}
+		if errors.Is(err, tsbox.ErrRouteConflict) {
+			return nil, &client.Error{Status: 409, Code: "conflict", Message: err.Error()}
+		}
 		return nil, invalid(err)
 	}
 	r.mu.Lock()
@@ -469,6 +484,9 @@ func (d *Daemon) start(ctx context.Context, r *record, env map[string]string) er
 	if err != nil {
 		if errors.Is(err, tsbox.ErrQuotaExceeded) {
 			return &client.Error{Status: 409, Code: "quota", Message: err.Error()}
+		}
+		if errors.Is(err, tsbox.ErrRouteConflict) {
+			return &client.Error{Status: 409, Code: "conflict", Message: err.Error()}
 		}
 		return &client.Error{Status: 500, Code: "internal", Message: err.Error()}
 	}

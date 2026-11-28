@@ -8,9 +8,9 @@
  * SDKs (e.g. @tsbox/kv) build on `call` and `on`.
  * @module
  */
-import { transport } from "./transport.ts";
+import { type HealthResult, transport } from "./transport.ts";
 
-export { SdkError } from "./transport.ts";
+export { type HealthResult, SdkError } from "./transport.ts";
 
 /** Name and (non-secret) parameters of this script. */
 export const script: { readonly name: string; readonly params: unknown } = transport.script;
@@ -33,4 +33,20 @@ export function keepAlive(): () => void {
 /** Reports "ready" to the host (event ScriptReady). */
 export function ready(): void {
   transport.ready();
+}
+
+/**
+ * Registers the health check of this script. tsbox calls it regularly (default every 30 s) while the script
+ * runs: returning nothing or `true` means healthy, `false`, a text (the reason) or an exception means a
+ * failed check. After `retries` failed checks in a row (default 3) the script is "unhealthy"; with
+ * `onUnhealthy: "restart"` tsbox ends it and the restart policy applies. A check that does not answer
+ * within `timeout` (default 5 s) fails as well.
+ *
+ * ```ts
+ * health(() => ws.connected || "websocket disconnected");
+ * ```
+ * The handler does not keep the script alive. A later call replaces it; the returned function removes it.
+ */
+export function health(check: () => HealthResult | Promise<HealthResult>): () => void {
+  return transport.health(check);
 }

@@ -163,3 +163,28 @@ func TestParseDriver(t *testing.T) {
 		t.Fatal("hash does not depend on the driver")
 	}
 }
+
+func TestParseHealth(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "a.ts", "")
+	raw := `{"boxes":{"x":{"driver":"dev","scripts":{
+		"a":{"entry":"a.ts","health":{"interval":"10s","timeout":"2s","retries":2,"startPeriod":"1m","onUnhealthy":"restart"}},
+		"b":{"entry":"a.ts","health":{}},
+		"c":{"entry":"a.ts"}}}}}`
+	p, err := Parse([]byte(raw), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sc := p.Boxes[0].Spec.Scripts
+	want := tsbox.HealthCheck{Interval: 10 * time.Second, Timeout: 2 * time.Second, Retries: 2, StartPeriod: time.Minute,
+		OnUnhealthy: tsbox.HealthActionRestart}
+	if sc[0].Health == nil || *sc[0].Health != want {
+		t.Fatalf("a: %+v", sc[0].Health)
+	}
+	if sc[1].Health == nil || *sc[1].Health != (tsbox.HealthCheck{}) || sc[2].Health != nil {
+		t.Fatalf("b: %+v, c: %+v", sc[1].Health, sc[2].Health)
+	}
+	if err := p.Boxes[0].Spec.Validate(); err != nil {
+		t.Fatal(err)
+	}
+}

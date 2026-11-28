@@ -62,7 +62,7 @@ TB   build sandbox (gVisor, no network, UID 65534, sources ro, output via stdout
 | Guest of the firecracker driver | `internal/fcguest`, `internal/fcproto` | PID 1 in the microVM (`__fcinit`), rights before exec (`__fcexec`), vsock protocol host ↔ guest |
 | Build | `internal/build` | `deno bundle --check --no-remote --no-npm`, boot entry, import map, artifact store, build cache by input hash |
 | Protocol | `internal/proto`, `js/core/frames.ts` | frames `u32 BE | JSON`, ≤ 1 MiB, strict |
-| `@tsbox/core` | `js/core` | script side: console/stdout → log, heartbeat, `call`, `on`, `keepAlive`, `script` |
+| `@tsbox/core` | `js/core` | script side: console/stdout → log, heartbeat, `call`, `on`, `keepAlive`, `health`, `script` |
 | SDK system | `manifest/`, `sdk/`, `internal/sdkreg`, `internal/providers/*`, `sdks/` | manifest, provider API, registry, built-in and external providers |
 
 ## 3. CLI
@@ -71,6 +71,8 @@ TB   build sandbox (gVisor, no network, UID 65534, sources ro, output via stdout
 tsbox run <script.ts> [--mem 128Mi --cpu 0.5 --pids 64 --start-cpu 0]    # box
                       [--heap 64Mi --rss 0 --threads 32 --timeout 0 --watchdog 10s]  # script
                       [--restart no|on-failure[:n]|always] --driver gvisor|firecracker|dev
+                      [--health-interval 30s --health-timeout 5s --health-retries 3 --health-start-period 0
+                       --on-unhealthy none|restart]                                 # health check
                       [--profile <name>]
                       [--sdk <name|path> …] [--grant <sdk>:<right>=<value> …]
                       [--sdk-config <sdk>:<name>=<value> …] [--storage <name>] [--params '<json>' | --params-file <file>] [-q]
@@ -82,6 +84,7 @@ tsbox stop [-t 5s] | start | restart [-t] | rm [-f] <box> …
 tsbox inspect <box> …                          # JSON without secret values
 tsbox update [--spec box.json | --mem --cpu --pids --entry --params --script] [-t 5s] <box>   # rebuild, then swap
 tsbox emit [--script <name>] <box> <topic> [<json>] | emit --event <sdk>:<event> <box> [<json>]
+tsbox health [--script <name>] [--json] <box>   # run the health checks now; exit code 0 only if all passed
 tsbox events [--since] [--box] [--json]
 tsbox up [-d] [-f tsbox.json] | down [-f tsbox.json]
 tsbox daemon [--system] [--socket] [--idle 0] [--rootfs] [--profiles] [--platform systrap|kvm] [--fc-kernel] [--fc-jailer] [--oom-score-adj 500] [--group tsbox]
@@ -124,9 +127,11 @@ stops the box) · `GET|DELETE boxes/{name}` · `POST boxes/{name}/start|stop|res
 `GET boxes/{name}/logs?follow&since&script&tail` · `GET stats?box&stream` · `GET events?since&box` ·
 `PUT boxes/{name}` `{spec, env, grace}` (update: build and check first while the old box runs, then stop it and
 start the new one if it was running; name, storage and logs stay) · `POST boxes/{name}/emit` `{sdk, event,
-script, payload}` (default `inbox`/`message`; answer `{delivered}`) · `GET metrics` (Prometheus text) ·
+script, payload}` (default `inbox`/`message`; answer `{delivered}`) · `POST boxes/{name}/health?script`
+(health check now; answer `[{script, result: ok|fail|none|not_running, message, tookMs, health}]`, waits at
+most the checks' timeouts) · `GET metrics` (Prometheus text) ·
 `GET tenants` · `POST shutdown`. Errors: `{"error":{"code","message"}}` with `not_found`, `conflict`, `invalid`,
-`build`, `quota`, `not_running`.
+`build`, `quota`, `not_running`, `timeout`.
 
 **Metrics:** `GET /v1/metrics` on the socket, and with `--metrics-addr` (`TSBOX_METRICS_ADDR`) `GET /metrics` on
 a TCP address that serves nothing else. It contains box and script names, states, limits, measurements, restarts,
@@ -190,6 +195,13 @@ After a restart of the daemon, `tsbox start` passes them again.
             "threads": 32,
             "timeout": "0",
             "watchdog": "10s"
+          },
+          "health": {
+            "interval": "30s",
+            "timeout": "5s",
+            "retries": 3,
+            "startPeriod": "0",
+            "onUnhealthy": "restart"
           }
         },
         "cron": {
@@ -209,7 +221,7 @@ removes all boxes of the project (kv data stays). The project name defaults to t
 same project name (give one of them its own `"name"`).
 
 **Exit codes of `run`:** the script's code; 137 for limits (`rss`, `threads`, `heap`, `oom`, `watchdog`,
-`timeout`); 126 for `integrity`/`protocol`; 125 for errors of tsbox or tsboxd (build, start); 2 for wrong input
+`timeout`) and `unhealthy`; 126 for `integrity`/`protocol`; 125 for errors of tsbox or tsboxd (build, start); 2 for wrong input
 (unknown command or flag, invalid value, missing script); 130 for Ctrl+C.
 
 **Exit codes of the other commands:** 0 success; 1 failure (box not found, build failed in `check`, tsboxd not
@@ -246,9 +258,10 @@ for m, err := range c.Attach(ctx, client.CreateRequest{Spec: spec}) { … } // l
 - **kv storage:** `WithKVStore(store)` replaces the default `kvstore.FileStore` (e.g. with PostgreSQL); a store provides atomic updates per key, versions, expiry and the quota.
 - **Logs:** per script `<state>/boxes/<box>/logs/<script>.log`, rotated at 10 MiB (`WithLogFileSize`), at most two files; can be turned off with `WithoutLogFiles()`. A separate goroutine writes them via a bounded queue (losses are counted). Each script may log 20 lines/s (burst 100); lines above it are counted (`ScriptStatus.DroppedLogLines`, metric `tsbox_script_log_lines_dropped_total`) and reported by a line "tsbox: N log lines dropped" before the next line that passes and when the script ends. `LogLine.Seq` is strictly monotonic; `Box.Logs`/`Engine.Logs` return stored lines (`Since`, `Script`, `Tail`) and with `Follow` new ones until the box ends.
 - **Script states:** `pending` (not started yet) → `starting` (process started, @tsbox/core not up yet) → `running` (the first frame of the script arrived: its first heartbeat, a log line, an SDK call, …; independent of whether and how it logs) → `ready` (only after the script's own `ready()`, opt-in) → `exited`; also `backoff` and `broken`. `script_started` is emitted once per start, `script_ready` at `ready()`.
+- **Health checks:** `ScriptSpec.Health` (`HealthCheck{Interval, Timeout, Retries, StartPeriod, OnUnhealthy}`, defaults 30 s, 5 s, 3, 0, `none`) asks the script's `health()` handler (@tsbox/core) every interval with the frame `health_probe`. A check fails when the handler returns `false` or a text (the reason), throws, or does not answer within the timeout; after `Retries` failed checks in a row the script is `unhealthy` (event `script_unhealthy`, `Detail` = reason), one passed check makes it `healthy` again (`script_healthy`). Failures within `StartPeriod` after the start of a run do not count. With `OnUnhealthy: restart` the engine ends the script with the reason `unhealthy`, which counts as a failure (restart policy, backoff, circuit breaker). Without a configured check a script that registers a handler is checked with the defaults and only reported. `ScriptStatus.Health` (`state`: `starting`, `healthy`, `unhealthy`, `none` = configured, but no handler; `failingStreak`, `lastCheck`, `lastError`) is set while the run is checked; metrics `tsbox_script_healthy` and `tsbox_script_health_failing_streak`. `Box.CheckHealth(ctx, script)` (`tsbox health`) runs a check now and waits for the answer; it counts like a scheduled check, and an open probe is awaited instead of sending a second one. The watchdog stays separate: it catches a blocked event loop, the health check a script whose loop runs but that no longer does its work.
 - **Events** (asynchronous, never blocking, losses are counted): `box_started`, `box_exited`, `box_quarantined`, `script_started`, `script_ready`, `script_exited` (with reason), `restart_scheduled`, `circuit_open`, `integrity_failed`, `oom`, `violation`,
-`script_message` (@tsbox/inbox); tsboxd adds `box_created`, `box_removed`, `box_updated`.
-- **Exit reasons:** `exit`, `crash`, `heap`, `rss`, `threads`, `oom`, `watchdog`, `timeout`, `integrity`, `protocol`, `backpressure`, `spawn_failed`, `killed`, `stopped`, `box_hung`, `box_died`, `box_shutdown`.
+`script_message` (@tsbox/inbox), `script_unhealthy`, `script_healthy`; tsboxd adds `box_created`, `box_removed`, `box_updated`.
+- **Exit reasons:** `exit`, `crash`, `heap`, `rss`, `threads`, `oom`, `watchdog`, `timeout`, `integrity`, `protocol`, `backpressure`, `spawn_failed`, `killed`, `stopped`, `unhealthy`, `box_hung`, `box_died`, `box_shutdown`.
 - **Restart policy:** `no` | `on-failure` | `always`, backoff 1 s · 2^(n−1) up to 60 s. Circuit breaker: n failures in 10 min ⇒ `broken`. `integrity` and `protocol` never restart; a hung or dead box is quarantined.
 - **Profiles and host OOM:** `BoxSpec.Profile` selects the rootfs (gVisor only; `WithRootFS` = `default`, `WithProfilesDir` for others, `Engine.Profiles()` lists them with their fingerprint). `WithOOMScoreAdj` (default 500) applies to the host processes of every box.
 - **Build cache and platform:** unchanged scripts are not rebuilt (key over script directory, SDK modules, core, Deno version; `WithoutBuildCache()` turns it off). Real builds of an engine are limited (dev 4, gVisor and Firecracker 2); store entries unused for 7 days are removed. `WithGVisorPlatform("kvm")` or `TSBOX_PLATFORM` selects the gVisor platform (needs `/dev/kvm`). Without it the driver uses systrap, or kvm if a test sandbox shows that only kvm works on this host.
@@ -268,6 +281,7 @@ for m, err := range c.Attach(ctx, client.CreateRequest{Spec: spec}) { … } // l
 | alive | script → init (heartbeat); init forwards only the first one of every start (`starting` → `running`) | – |
 | pstats, exit | init → host | p[{sid, rss, cpuNs, threads}] / sid, p{code, signal, reason, detail} |
 | ping / pong | host ↔ init (box watchdog) | id |
+| health_probe / health | host → script / script → host | sid, id / id, p{status: ok \| fail \| none, msg}; `health` without id: the script registered a handler |
 | init, init_ok, open, opened, close, emit | engine ⇄ external provider | see §6.4 |
 
 init always sets the `sid` from the pipe, the engine sets the box identity from the driver's channel.
@@ -336,6 +350,7 @@ If the process dies, open calls fail with `unavailable`; the next open restarts 
 | `http` | builtin | fetch: host allowlist, https only, IP check while connecting (against SSRF and DNS rebinding), redirects checked, no proxy, no cookies, size and time limit |
 | `echo` | external (Deno) | template for external providers with events |
 | `inbox` | builtin | messages host ⇄ script: event `message` from `Box.Emit`/`tsbox emit`, method `send` → engine event `script_message` |
+| `serve` | builtin | incoming HTTP through the host: right `host` (DNS label, `<label>.<serve domain>`) or `path` (`/hooks/bot`), one route per box and engine (`ErrRouteConflict`); config `token` (secret, Bearer), `timeout` 30 s, `maxBody` 512 KiB, `rate` 50/s, `burst` 100, `concurrency` 16; event `request` `{id, method, url, headers, body (base64), remote}` to one subscribed script (round robin), method `respond` `{id, status 200–599, headers, body}`; the engine filters hop-by-hop and `X-Forwarded-*` headers, sets `X-Forwarded-For/-Proto/-Host` and `nosniff`, and for path routes removes `Set-Cookie` and sets `Content-Security-Policy: sandbox`. `Engine.HTTPHandler`, tsboxd `--serve-addr`/`--serve-domain`, metric `tsbox_serve_requests_total{box,code}` |
 | `cron` | builtin | right `schedule` (`[name=]expression`: 5 fields, `@daily`, `@every 30s` …, at most 32), config `timezone`; event `tick`, method `next`; checked when the box is created (`sdk.GrantValidator`) |
 
 ## 7. Security model
@@ -344,7 +359,7 @@ If the process dies, open calls fail with `unavailable`; the next open restarts 
 |---|---|---|---|
 | I1 | Identity only from the channel | box = the driver's pipe, script = init's pipe; the `sid` in the frame is overwritten | E2E `TestIdentityAndStop`, fuzz |
 | I2 | No secret in the box | config stays on the host, `start` frame without secrets, init environment empty; tsboxd stores only references (`file:`/`env:`), `env:` values in memory only | `TestSecretsNotPersisted` (state, inspect, logs, events), `TestCanaryInBoxMemory` (memory of all box processes incl. the sentry's memfd, with positive control) ✅ |
-| I3 | Box without network | `runsc --network=none`; Deno without `--allow-net` | `TestSiblingsAndNetwork` (TCP, UDP, DNS with a native process) ✅ |
+| I3 | Box without network (incoming HTTP of `serve` arrives as frames, the listener is tsboxd's) | `runsc --network=none`; Deno without `--allow-net` | `TestSiblingsAndNetwork` (TCP, UDP, DNS with a native process) ✅ |
 | I4 | Script only with its own artifact; no env/write/run/ffi/sys/net | Deno flags, empty environment, own UID | `TestEscape` (incl. `node:`, dynamic imports, workers) ✅ |
 | I5 | Bytes from the box do not crash the host | strict codec, `recover` for providers; sizes without NaN/Inf | 21 fuzz targets for all parsers (`scripts/fuzz.sh`, CI) ✅ |
 | I6 | DoS stays in the box or script | cgroup (no swap, cpu, pids), the kernel OOM hits the largest script, box watchdog with `cgroup.kill`; per script heap, RSS, threads (RLIMIT_NPROC), run time, watchdog; every queue bounded; host OOM hits boxes first (`oom_score_adj` 500, tsboxd −500) | `TestLimits`, `TestThreads`, `TestBoxOOM`, `TestOOMScoreAdj`, `TestLoadManyBoxes` ✅ |

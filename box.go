@@ -57,6 +57,7 @@ type Box struct {
 	gen       int // box generation (for timers from earlier runs)
 	lastPong  time.Time
 	pingID    uint64
+	healthSeq uint64 // IDs of health probes
 	pingSent  map[uint64]bool
 	viol      int
 	oomSeen   int
@@ -100,6 +101,7 @@ type script struct {
 	run                       *scriptRun         // SDK state of the current run
 	buckets                   map[string]*bucket // rate limits per "sdk.method", across runs
 	runSeq                    int
+	health                    healthRun // health checks of the current run
 }
 
 // Validate checks the specification as the engine does before creating the box (names, limits; zero
@@ -194,6 +196,13 @@ func normalize(s BoxSpec) (BoxSpec, error) {
 		if sc.Restart != nil {
 			p := defaultPolicy(*sc.Restart)
 			sc.Restart = &p
+		}
+		if sc.Health != nil {
+			h, err := normalizeHealth(*sc.Health)
+			if err != nil {
+				return s, fmt.Errorf("script %q: %v", sc.Name, err)
+			}
+			sc.Health = &h
 		}
 	}
 	return s, nil
@@ -432,6 +441,7 @@ func (b *Box) Start(ctx context.Context) error {
 	b.mu.Unlock()
 	b.e.emit(Event{At: time.Now(), Kind: EventBoxStarted, Box: b.spec.Name, Detail: b.driver.Name()})
 	go b.watchdog(drv, gen)
+	go b.healthLoop(drv, gen)
 	if boost {
 		go b.endStartBoost(drv, gen)
 	}
@@ -507,6 +517,7 @@ func (b *Box) startScriptLocked(s *script) {
 	s.run = newRun(s.runSeq)
 	s.state, s.started = ScriptStarting, time.Now()
 	s.tokens, s.tokensAt, s.heapOOM = logBurst, time.Now(), false
+	s.resetHealthLocked(s.started)
 	b.sendLocked(f)
 	b.e.emit(Event{At: time.Now(), Kind: EventScriptStarted, Box: b.spec.Name, Script: s.spec.Name})
 }
@@ -600,6 +611,8 @@ func (b *Box) dispatch(f *proto.Frame) {
 		b.e.emit(Event{At: time.Now(), Kind: EventScriptReady, Box: b.spec.Name, Script: s.spec.Name})
 	case proto.TLog:
 		b.logLocked(s, f.Level, f.Msg)
+	case proto.THealth:
+		b.healthFrameLocked(s, f)
 	case proto.TStats:
 		var st proto.ScriptStats
 		if proto.Payload(f, &st) == nil {
@@ -691,6 +704,11 @@ func (b *Box) scriptExitedLocked(s *script, e proto.Exit) {
 		ex.Reason = ReasonStopped
 	case e.Reason == "init_shutdown":
 		ex.Reason = ReasonBoxShutdown
+	case e.Reason == "stopped" && s.health.killing:
+		ex.Reason = ReasonUnhealthy
+		if ex.Detail == "" {
+			ex.Detail = s.health.lastErr
+		}
 	case e.Reason != "":
 	case s.heapOOM:
 		ex.Reason = ReasonHeap
@@ -1041,7 +1059,7 @@ func (b *Box) Status() BoxStatus {
 	for _, name := range b.order {
 		s := b.scripts[name]
 		ss := ScriptStatus{Name: name, State: s.state, Restarts: s.restarts, Started: s.started, SHA256: s.artifact.SHA256,
-			DroppedLogLines: s.logDropped}
+			DroppedLogLines: s.logDropped, Health: s.healthStatusLocked()}
 		if s.lastExit != nil {
 			e := *s.lastExit
 			ss.LastExit = &e

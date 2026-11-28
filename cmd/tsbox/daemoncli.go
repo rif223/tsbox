@@ -47,6 +47,8 @@ func daemonCmd(args []string) int {
 	tenantLabel := fs.String("tenant-label", os.Getenv("TSBOX_TENANT_LABEL"), "label that groups boxes into tenants for --tenant-quota (default: TSBOX_TENANT_LABEL)")
 	tenantQuota := fs.String("tenant-quota", os.Getenv("TSBOX_TENANT_QUOTA"), "quota per tenant, e.g. boxes=10,memory=2Gi,cpu=4,pids=1024 (default: TSBOX_TENANT_QUOTA)")
 	metricsAddr := fs.String("metrics-addr", os.Getenv("TSBOX_METRICS_ADDR"), "also serve GET /metrics (Prometheus, read-only) on this TCP address, e.g. 127.0.0.1:9464 (default: TSBOX_METRICS_ADDR)")
+	serveAddr := fs.String("serve-addr", os.Getenv("TSBOX_SERVE_ADDR"), "serve incoming HTTP of @tsbox/serve on this TCP address, e.g. 127.0.0.1:8080 (default: TSBOX_SERVE_ADDR; off without it)")
+	serveDomain := fs.String("serve-domain", os.Getenv("TSBOX_SERVE_DOMAIN"), "domain of the host routes: serve:host=bot answers at bot.<domain> (default: TSBOX_SERVE_DOMAIN)")
 	usageFor(fs, "daemon [flags] | daemon stop [-f]   (tsboxd: local API for ps, logs, stats, ...)")
 	if _, ok := parsePos(fs, args, 0, 0); !ok {
 		return 2
@@ -114,6 +116,7 @@ func daemonCmd(args []string) int {
 		cfg.Engine = append(cfg.Engine, tsbox.WithTenantQuotas(*tenantLabel, func(string) tsbox.Quota { return q }))
 	}
 	cfg.MetricsAddr = *metricsAddr
+	cfg.ServeAddr, cfg.ServeDomain = *serveAddr, *serveDomain
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := daemon.Run(ctx, cfg); err != nil {

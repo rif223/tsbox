@@ -169,6 +169,7 @@ type Engine struct {
 
 	mu    sync.Mutex
 	boxes map[string]*Box
+	serve serveState // @tsbox/serve: open requests, limits, counters
 
 	reg       *sdkreg.Registry
 	providers map[string]sdk.Provider
@@ -272,6 +273,7 @@ func New(ctx context.Context, opts ...Option) (*Engine, error) {
 			"http": httpp.Provider{},
 		}}
 	e.providers["inbox"] = inboxProvider{e}
+	e.providers[serveSDK] = serveProvider{e}
 	e.providers["cron"] = cronprov.New()
 	for name, p := range cfg.providers {
 		e.providers[name] = p
@@ -467,6 +469,10 @@ func (e *Engine) Create(ctx context.Context, spec BoxSpec) (*Box, error) {
 		return nil, fmt.Errorf("box %q already exists", spec.Name)
 	}
 	if err := e.boxQuotaLocked(spec); err != nil { // under e.mu: two Creates cannot both take the last slot
+		e.mu.Unlock()
+		return nil, err
+	}
+	if err := e.routeConflictLocked(spec); err != nil {
 		e.mu.Unlock()
 		return nil, err
 	}
