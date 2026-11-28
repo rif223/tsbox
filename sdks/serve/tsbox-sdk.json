@@ -1,0 +1,54 @@
+{
+  "name": "serve",
+  "version": "0.1.0",
+  "tsbox": "^0.1",
+  "description": "Incoming HTTP through tsboxd: requests on a route granted by the operator become events, the script answers (the box keeps no network)",
+  "provider": { "builtin": "serve" },
+  "config": {
+    "token": {
+      "type": "secret",
+      "description": "if set, tsboxd only forwards requests with Authorization: Bearer <token> (env:NAME or file:path)"
+    },
+    "timeout": {
+      "type": "duration",
+      "default": "30s",
+      "description": "time for the answer of the script (at most 5m); then 504"
+    },
+    "maxBody": {
+      "type": "bytes",
+      "default": "512Ki",
+      "description": "largest request body (at most 512Ki); larger ones get 413"
+    },
+    "rate": { "type": "string", "default": "50/s", "description": "requests per second for the box; above it 429" },
+    "burst": { "type": "int", "default": "100", "description": "burst of the request rate" },
+    "concurrency": {
+      "type": "int",
+      "default": "16",
+      "description": "requests of the box at the same time (at most 256); above it 503"
+    }
+  },
+  "permissions": {
+    "host": {
+      "type": "string",
+      "description": "host route: a DNS label, reached as <label>.<serve domain> (tsbox daemon --serve-domain)"
+    },
+    "path": {
+      "type": "string",
+      "description": "path route, e.g. /hooks/bot: reached below this path (Set-Cookie is removed, responses get CSP sandbox)"
+    }
+  },
+  "methods": {
+    "respond": {
+      "rate": "500/s",
+      "burst": 500,
+      "concurrency": 16,
+      "maxParams": "760Ki",
+      "maxResult": "64",
+      "timeout": "5s",
+      "description": "answer to a request: {id, status, headers, body (base64, at most 512Ki)}"
+    }
+  },
+  "events": {
+    "request": { "description": "an HTTP request: {id, method, url, headers, body (base64), remote}" }
+  }
+}
