@@ -2,7 +2,7 @@
   "name": "serve",
   "version": "0.1.0",
   "tsbox": "^0.1",
-  "description": "Incoming HTTP through tsboxd: requests on a route granted by the operator become events, the script answers (the box keeps no network)",
+  "description": "HTTP on a port of the box (tsbox run -p 8101:serve): requests become events, the script answers (the box keeps no network)",
   "provider": { "builtin": "serve" },
   "config": {
     "token": {
@@ -25,16 +25,6 @@
       "type": "int",
       "default": "16",
       "description": "requests of the box at the same time (at most 256); above it 503"
-    }
-  },
-  "permissions": {
-    "host": {
-      "type": "string",
-      "description": "host route: a DNS label, reached as <label>.<serve domain> (tsbox daemon --serve-domain)"
-    },
-    "path": {
-      "type": "string",
-      "description": "path route, e.g. /hooks/bot: reached below this path (Set-Cookie is removed, responses get CSP sandbox)"
     }
   },
   "methods": {

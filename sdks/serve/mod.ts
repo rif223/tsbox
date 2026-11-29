@@ -8,8 +8,9 @@
  *   return Response.json({ ok: true, got: await req.json() });
  * });
  * ```
- * tsboxd listens (`tsbox daemon --serve-addr`), the operator grants the route
- * (`--grant serve:host=bot` → `http://bot.<serve domain>/`, or `--grant serve:path=/hooks/bot`). Each request
+ * The box publishes a port like with Docker: `tsbox run -p 8101:serve bot.ts` (or `"ports": ["8101:serve"]` in
+ * tsbox.json; `auto:serve` takes the next free port of `tsbox daemon --ports`). tsboxd listens on it, the box
+ * itself has no network. Each request
  * reaches one script of the box that called `serve()` (in turn, if several did) and must be answered within
  * the configured timeout (default 30 s). Bodies are limited to 512 KiB in both directions; streaming,
  * WebSockets and SSE are not supported. `serve()` keeps the script running.

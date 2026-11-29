@@ -40,11 +40,11 @@ start, and every box and script has hard limits (memory, CPU, processes, threads
    script's directory (plus `@tsbox/core` and the activated SDKs), so put a foreign script into a directory of
    its own, without secrets next to it. With `dev` (trusted code only) the build may import any local file, e.g.
    shared code from `../shared`.
-6. **`@tsbox/serve` exposes scripts to whoever reaches `--serve-addr`.** The box still has no network and
-   every request is bounded (size, rate, concurrency, time), but the script's code now handles input from that
-   network. Keep the address on `127.0.0.1` behind a reverse proxy, use host routes (one origin per box) rather
-   than path routes, never put the serve address on the origin of the API or a web UI, and set a `token` for
-   routes that are not public.
+6. **Ports of boxes expose their SDK to whoever reaches them** (`tsbox run -p`, `tsbox daemon --ports`). The box
+   still has no network, and `serve` bounds every request (size, rate, concurrency, time), but the script now
+   handles input from that network. Keep `--port-bind` at `127.0.0.1` behind a reverse proxy, never publish a
+   port on the origin of the API or a web UI, and set a `token` for routes that are not public. A provider with
+   `sdk.PortHandler` gets raw connections: only install SDKs whose host code you trust.
 7. **Side channels** (timing, Spectre) between boxes on the same host are not addressed.
 8. **No independent audit** has been done yet.
 

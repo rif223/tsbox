@@ -215,22 +215,3 @@ func (d *Daemon) serveMetrics(ctx context.Context, addr string) (func(), error) 
 		_ = srv.Shutdown(sctx)
 	}, nil
 }
-
-// serveHTTP serves incoming HTTP of @tsbox/serve on its own listener (never the API's).
-func (d *Daemon) serveHTTP(ctx context.Context, addr, domain string) (func(), error) {
-	ln, err := net.Listen("tcp", addr)
-	if err != nil {
-		return nil, fmt.Errorf("serve address %s: %w", addr, err)
-	}
-	srv := &http.Server{Handler: d.e.HTTPHandler(tsbox.ServeOptions{Domain: domain}),
-		ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 60 * time.Second, WriteTimeout: 6 * time.Minute,
-		IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10,
-		BaseContext: func(net.Listener) context.Context { return ctx }}
-	go func() { _ = srv.Serve(ln) }()
-	d.log.Info("serve", "addr", ln.Addr().String(), "domain", domain)
-	return func() {
-		sctx, cancel := context.WithTimeout(context.Background(), time.Second)
-		defer cancel()
-		_ = srv.Shutdown(sctx)
-	}, nil
-}

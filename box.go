@@ -139,6 +139,9 @@ func normalize(s BoxSpec) (BoxSpec, error) {
 	if s.Storage == "" {
 		s.Storage = s.Name
 	}
+	if err := normalizePorts(&s); err != nil {
+		return s, err
+	}
 	if !storagePattern.MatchString(s.Storage) {
 		return s, fmt.Errorf("invalid storage area %q (allowed: a-z, 0-9, -, 1-48 characters)", s.Storage)
 	}
@@ -337,8 +340,22 @@ func (b *Box) buildScript(ctx context.Context, s *script, adir string) error {
 	return nil
 }
 
-// Start starts the box and all scripts. Returns as soon as init has reported in.
-func (b *Box) Start(ctx context.Context) error {
+// Start starts the box and all scripts. Returns as soon as init has reported in. The ports of the box
+// (BoxSpec.Ports) open first, so a port taken by another program fails the start.
+func (b *Box) Start(ctx context.Context) (err error) {
+	opened, err := b.e.openPorts(b)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err != nil && opened {
+			b.e.closePorts(b.spec.Name)
+		}
+	}()
+	return b.start(ctx)
+}
+
+func (b *Box) start(ctx context.Context) error {
 	b.e.quotaMu.Lock()
 	if err := b.e.checkQuota(b.spec, true); err != nil {
 		b.e.quotaMu.Unlock()
@@ -887,6 +904,8 @@ func (b *Box) boxEnded(drv driver.Box, gen int) {
 		b.mu.Unlock()
 		return
 	}
+	// This run ended (not an older one): its ports close, new connections are refused.
+	defer b.e.closePorts(b.spec.Name)
 	if b.out != nil {
 		close(b.out)
 		b.out = nil
@@ -1050,7 +1069,7 @@ func (b *Box) Status() BoxStatus {
 	st := BoxStatus{
 		Name: b.spec.Name, Driver: b.driver.Name(), Isolated: b.driver.Isolated(), State: b.state,
 		Error: b.errMsg, Started: b.started, Limits: b.spec.Limits, Labels: b.spec.Labels,
-		SDKs: b.sdkInfo(), DroppedEvents: b.droppedEvents,
+		SDKs: b.sdkInfo(), DroppedEvents: b.droppedEvents, Ports: append([]PortSpec(nil), b.spec.Ports...),
 	}
 	st.Profile, st.ProfileHash = b.spec.Profile, b.profileHash
 	if st.Profile == "" {

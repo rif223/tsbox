@@ -5,6 +5,38 @@ versions are the tags `v<version>` (see CONTRIBUTING.md, Releases).
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-11-29
+
+### Added
+
+- **Ports for boxes, like `docker run -p`:** `tsbox run -p 8101:serve bot.ts` (repeatable), `"ports":
+  ["8101:serve"]` in `tsbox.json` or `BoxSpec.Ports`. `auto:serve` takes the next free port of the allowed
+  range when the box is created and keeps it across updates. The operator allows ports with
+  `tsbox daemon --ports 8100-8199` (`TSBOX_PORTS`; off without it) on `--port-bind` (`TSBOX_PORT_BIND`, default
+  `127.0.0.1`). tsboxd listens while the box runs (a port taken by another program fails the start; the
+  listener closes when the box ends) and hands the connections to the SDK named after the colon, which the port
+  activates for the box. The box itself still has no network. A port belongs to one box (`ErrPortConflict`,
+  HTTP 409 `conflict`); `tsbox ps` has a `PORTS` column, `BoxStatus.Ports` and `Engine.Ports` list them.
+- **Ports are not tied to `serve`:** any provider that implements the new optional interface
+  `sdk.PortHandler` (`ServePort(ctx, sdk.Port)`: listener, box, configuration, `Emit` to one subscribed
+  script) can take ports, e.g. an SDK for plain TCP. The engine limits a port to 256 open connections; the SDK
+  bounds what a connection may cost. External (process) providers cannot take ports yet.
+  Go: `WithPorts`, `ParsePort`, `ParsePortRange`, `PortSpec`, `PortRoute`.
+
+### Changed
+
+- **@tsbox/serve speaks HTTP on the ports of its box** (`-p 8101:serve`) instead of on a shared listener with
+  host or path routes. Limits, token, header filtering and the event/`respond` protocol are unchanged; scripts
+  keep calling `serve(handler)`.
+
+### Removed
+
+- The routes of 0.5.0: `--grant serve:host=…` and `--grant serve:path=…`, `tsbox daemon --serve-addr` and
+  `--serve-domain` (`TSBOX_SERVE_ADDR`, `TSBOX_SERVE_DOMAIN`), `Engine.HTTPHandler`, `ServeOptions`,
+  `Engine.ServeRoutes`/`ServeRoute` (now `Engine.Ports`/`PortRoute`) and `ErrRouteConflict` (now
+  `ErrPortConflict`). Host names, paths and TLS belong to a reverse proxy in front, e.g. Caddy:
+  `bot.example.com { reverse_proxy 127.0.0.1:8101 }`.
+
 ## [0.5.0] - 2026-11-28
 
 ### Added

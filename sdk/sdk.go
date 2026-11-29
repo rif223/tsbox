@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"strconv"
 	"strings"
 	"time"
@@ -136,6 +137,8 @@ var (
 	ErrQueueFull    = errors.New("sdk: event queue full")
 	ErrUnknownEvent = errors.New("sdk: event not in the manifest")
 	ErrNotSubscribe = errors.New("sdk: event not subscribed")
+	// ErrNoScript: no script of the box has subscribed to the event (Port.Emit).
+	ErrNoScript = errors.New("sdk: no script of the box takes this event right now")
 )
 
 // Router is a handler made of typed methods.
@@ -193,4 +196,33 @@ func (f ProviderFunc) Open(ctx context.Context, s Session) (Handler, error) { re
 // once instead of at the first call.
 type GrantValidator interface {
 	ValidateGrants(g Grants, c Config) error
+}
+
+// PortHandler is an optional interface of providers: a port of a box (BoxSpec.Ports, tsbox run -p
+// 8101:<sdk>) whose target is this SDK hands its connections to ServePort. The engine opens the listener
+// when the box starts and closes it (and cancels ctx) when the box ends; ServePort returns then. The
+// provider decides the protocol (HTTP for serve, anything else for other SDKs) and must bound what one
+// connection may cost (size, rate, time): the engine only limits the connections open at the same time.
+type PortHandler interface {
+	ServePort(ctx context.Context, p Port) error
+}
+
+// Port is a port of a box as its SDK sees it.
+type Port interface {
+	Box() BoxRef
+	Number() int
+	Config() Config // operator configuration of the SDK in this box
+	// Listener yields the connections of the port.
+	Listener() net.Listener
+	// Emit delivers an event to one script of the box that subscribed to it (in turn if several did).
+	// Never blocks: ErrNoScript if no running script has subscribed, ErrQueueFull if the queue is full.
+	Emit(event string, payload any) (Delivery, error)
+	// Logger is for messages of the provider (host log).
+	Logger() *slog.Logger
+}
+
+// Delivery tells which script got an event of Port.Emit. Done is closed when that run of the script ends.
+type Delivery struct {
+	Script string
+	Done   <-chan struct{}
 }

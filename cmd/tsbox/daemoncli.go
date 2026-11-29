@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"net"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -47,8 +48,8 @@ func daemonCmd(args []string) int {
 	tenantLabel := fs.String("tenant-label", os.Getenv("TSBOX_TENANT_LABEL"), "label that groups boxes into tenants for --tenant-quota (default: TSBOX_TENANT_LABEL)")
 	tenantQuota := fs.String("tenant-quota", os.Getenv("TSBOX_TENANT_QUOTA"), "quota per tenant, e.g. boxes=10,memory=2Gi,cpu=4,pids=1024 (default: TSBOX_TENANT_QUOTA)")
 	metricsAddr := fs.String("metrics-addr", os.Getenv("TSBOX_METRICS_ADDR"), "also serve GET /metrics (Prometheus, read-only) on this TCP address, e.g. 127.0.0.1:9464 (default: TSBOX_METRICS_ADDR)")
-	serveAddr := fs.String("serve-addr", os.Getenv("TSBOX_SERVE_ADDR"), "serve incoming HTTP of @tsbox/serve on this TCP address, e.g. 127.0.0.1:8080 (default: TSBOX_SERVE_ADDR; off without it)")
-	serveDomain := fs.String("serve-domain", os.Getenv("TSBOX_SERVE_DOMAIN"), "domain of the host routes: serve:host=bot answers at bot.<domain> (default: TSBOX_SERVE_DOMAIN)")
+	ports := fs.String("ports", os.Getenv("TSBOX_PORTS"), "ports boxes may publish (tsbox run -p 8101:serve), e.g. 8100-8199 (default: TSBOX_PORTS; off without it)")
+	portBind := fs.String("port-bind", envOrDefault("TSBOX_PORT_BIND", "127.0.0.1"), "address the ports of boxes listen on (default: TSBOX_PORT_BIND or 127.0.0.1; 0.0.0.0 = every interface)")
 	usageFor(fs, "daemon [flags] | daemon stop [-f]   (tsboxd: local API for ps, logs, stats, ...)")
 	if _, ok := parsePos(fs, args, 0, 0); !ok {
 		return 2
@@ -116,7 +117,18 @@ func daemonCmd(args []string) int {
 		cfg.Engine = append(cfg.Engine, tsbox.WithTenantQuotas(*tenantLabel, func(string) tsbox.Quota { return q }))
 	}
 	cfg.MetricsAddr = *metricsAddr
-	cfg.ServeAddr, cfg.ServeDomain = *serveAddr, *serveDomain
+	if *ports != "" {
+		lo, hi, err := tsbox.ParsePortRange(*ports)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "tsbox daemon: --ports: %v\n", err)
+			return 2
+		}
+		if net.ParseIP(*portBind) == nil {
+			fmt.Fprintf(os.Stderr, "tsbox daemon: --port-bind %q: an IP address such as 127.0.0.1\n", *portBind)
+			return 2
+		}
+		cfg.Engine = append(cfg.Engine, tsbox.WithPorts(*portBind, lo, hi))
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := daemon.Run(ctx, cfg); err != nil {
@@ -398,4 +410,12 @@ func releaseSDK(name string) error {
 		c.Close()
 	}
 	return nil
+}
+
+// envOrDefault returns the environment variable k, or def if it is unset or empty.
+func envOrDefault(k, def string) string {
+	if v := os.Getenv(k); v != "" {
+		return v
+	}
+	return def
 }

@@ -1,7 +1,9 @@
 package tsbox
 
-// Incoming HTTP for @tsbox/serve: the host listens, a request becomes the event "request" of one script,
-// the script answers with the method "respond". The box itself never gets a network.
+// @tsbox/serve: HTTP on the ports of a box (BoxSpec.Ports, tsbox run -p 8101:serve). The engine listens on
+// the port while the box runs (ports.go); serve speaks HTTP on its connections, a request becomes the
+// event "request" of one script, which answers with the method "respond". The box never gets a network;
+// host names, paths and TLS are the business of a reverse proxy in front.
 
 import (
 	"context"
@@ -13,13 +15,11 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"regexp"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/rif223/tsbox/internal/proto"
 	"github.com/rif223/tsbox/manifest"
 	"github.com/rif223/tsbox/sdk"
 )
@@ -32,35 +32,11 @@ const (
 	serveMaxTimeout = 5 * time.Minute
 )
 
-// ErrRouteConflict: another box already has the serve route.
-var ErrRouteConflict = errors.New("serve route already used")
-
-var (
-	serveLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
-	servePath  = regexp.MustCompile(`^(/[A-Za-z0-9._~-]+)+$`)
-)
-
 // hopHeaders are never forwarded in either direction (RFC 9110 §7.6.1), nor are the ones tsboxd sets itself.
 var hopHeaders = map[string]bool{
 	"Connection": true, "Keep-Alive": true, "Proxy-Connection": true, "Proxy-Authenticate": true,
 	"Proxy-Authorization": true, "Te": true, "Trailer": true, "Transfer-Encoding": true, "Upgrade": true,
 	"Content-Length": true,
-}
-
-// ServeOptions configure Engine.HTTPHandler.
-type ServeOptions struct {
-	// Domain of the host routes: a box with --grant serve:host=bot answers at bot.<Domain>. Empty: only
-	// path routes.
-	Domain string
-	// MaxConcurrent limits the requests of all boxes at the same time (default 256).
-	MaxConcurrent int
-}
-
-// ServeRoute is the route of a box (BoxStatus does not carry it; see Engine.ServeRoutes).
-type ServeRoute struct {
-	Box  string `json:"box"`
-	Host string `json:"host,omitempty"` // DNS label
-	Path string `json:"path,omitempty"`
 }
 
 // ServeCount counts answered requests per box and status code (since the engine started).
@@ -84,7 +60,6 @@ type servePending struct {
 type serveLimit struct {
 	bucket   bucket
 	inflight int
-	next     int // round robin over the scripts
 }
 
 // serveState belongs to the engine.
@@ -127,24 +102,11 @@ func (e *Engine) ServeCounts() []ServeCount {
 	return out
 }
 
-// serveProvider is the provider of @tsbox/serve: respond hands the answer to the waiting request.
+// serveProvider is the provider of @tsbox/serve: ServePort speaks HTTP on a port of the box, respond hands
+// the answer to the waiting request.
 type serveProvider struct{ e *Engine }
 
-func (p serveProvider) ValidateGrants(g sdk.Grants, c sdk.Config) error {
-	host, path := g.Value("host"), g.Value("path")
-	switch {
-	case host == "" && path == "":
-		return errors.New("no route: grant serve:host=<label> or serve:path=/<path>")
-	case host != "" && path != "":
-		return errors.New("grant either serve:host or serve:path, not both")
-	case host != "" && !serveLabel.MatchString(host):
-		return fmt.Errorf("serve:host %q: a DNS label (a-z, 0-9, -, at most 63 characters)", host)
-	case path != "" && (!servePath.MatchString(path) || strings.Contains(path, "/../") || strings.HasSuffix(path, "/..") ||
-		strings.Contains(path, "/./") || len(path) > 128):
-		return fmt.Errorf("serve:path %q: an absolute path like /hooks/bot (letters, digits, . _ ~ -; no trailing slash)", path)
-	case len(g.Values("host")) > 1 || len(g.Values("path")) > 1:
-		return errors.New("one serve route per box")
-	}
+func (p serveProvider) ValidateGrants(_ sdk.Grants, c sdk.Config) error {
 	_, err := serveLimitsOf(c)
 	return err
 }
@@ -211,104 +173,23 @@ func (p serveProvider) Open(_ context.Context, s sdk.Session) (sdk.Handler, erro
 	return r, nil
 }
 
-// routeOf returns the serve route of a specification ("", "" without @tsbox/serve).
-func routeOf(spec BoxSpec) (host, path string) {
-	for _, u := range spec.SDKs {
-		if u.Name == serveSDK {
-			if v := u.Grants["host"]; len(v) > 0 {
-				host = v[0]
-			}
-			if v := u.Grants["path"]; len(v) > 0 {
-				path = v[0]
-			}
-		}
+// ServePort speaks HTTP on the port until the box ends (sdk.PortHandler).
+func (p serveProvider) ServePort(ctx context.Context, port sdk.Port) error {
+	srv := &http.Server{
+		Handler:           http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { p.e.serveRequest(w, r, port) }),
+		ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 60 * time.Second, WriteTimeout: serveMaxTimeout + time.Minute,
+		IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10,
+		BaseContext: func(net.Listener) context.Context { return ctx },
 	}
-	return host, path
-}
-
-func pathsOverlap(a, b string) bool {
-	return a == b || strings.HasPrefix(a, b+"/") || strings.HasPrefix(b, a+"/")
-}
-
-// routeConflictLocked reports whether another box (any state) already has the route of spec. Under e.mu.
-func (e *Engine) routeConflictLocked(spec BoxSpec) error {
-	host, path := routeOf(spec)
-	if host == "" && path == "" {
+	go func() {
+		<-ctx.Done()
+		_ = srv.Close()
+	}()
+	err := srv.Serve(port.Listener())
+	if errors.Is(err, http.ErrServerClosed) || ctx.Err() != nil {
 		return nil
 	}
-	for name, b := range e.boxes {
-		if name == spec.Name {
-			continue
-		}
-		oh, op := routeOf(b.spec)
-		if host != "" && host == oh {
-			return fmt.Errorf("%w: serve:host=%s belongs to box %q", ErrRouteConflict, host, name)
-		}
-		if path != "" && op != "" && pathsOverlap(path, op) {
-			return fmt.Errorf("%w: serve:path=%s overlaps %s of box %q", ErrRouteConflict, path, op, name)
-		}
-	}
-	return nil
-}
-
-// ServeRoutes lists the routes of all boxes with @tsbox/serve, sorted by box.
-func (e *Engine) ServeRoutes() []ServeRoute {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	var out []ServeRoute
-	for name, b := range e.boxes {
-		if h, p := routeOf(b.spec); h != "" || p != "" {
-			out = append(out, ServeRoute{Box: name, Host: h, Path: p})
-		}
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Box < out[j].Box })
-	return out
-}
-
-// findRoute finds the box for a request: host routes by <label>.<domain>, otherwise the longest path route.
-func (e *Engine) findRoute(domain, reqHost, reqPath string) (b *Box, pathMode bool) {
-	host := strings.ToLower(reqHost)
-	if h, _, err := net.SplitHostPort(host); err == nil {
-		host = h
-	}
-	host = strings.TrimSuffix(host, ".")
-	label := ""
-	if d := strings.ToLower(strings.Trim(domain, ".")); d != "" && strings.HasSuffix(host, "."+d) {
-		label = strings.TrimSuffix(host, "."+d)
-	}
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	best := ""
-	for _, cand := range e.boxes {
-		h, p := routeOf(cand.spec)
-		switch {
-		case h != "" && h == label:
-			return cand, false
-		case p != "" && label == "" && (reqPath == p || strings.HasPrefix(reqPath, p+"/")) && len(p) > len(best):
-			b, best = cand, p
-		}
-	}
-	return b, b != nil
-}
-
-// HTTPHandler answers requests for the boxes with @tsbox/serve. tsboxd serves it on --serve-addr; an
-// embedding application mounts it on a listener of its own. It must never share a listener (or an origin)
-// with the tsboxd API or a web UI: the scripts decide what the responses contain.
-func (e *Engine) HTTPHandler(o ServeOptions) http.Handler {
-	if o.MaxConcurrent <= 0 {
-		o.MaxConcurrent = 256
-	}
-	sem := make(chan struct{}, o.MaxConcurrent)
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		select {
-		case sem <- struct{}{}:
-			defer func() { <-sem }()
-		default:
-			serveError(w, http.StatusServiceUnavailable, "too many requests in progress")
-			return
-		}
-		e.serveRequest(w, r, o)
-	})
+	return err
 }
 
 func serveError(w http.ResponseWriter, code int, msg string) {
@@ -322,25 +203,13 @@ func serveError(w http.ResponseWriter, code int, msg string) {
 	_, _ = io.WriteString(w, msg+"\n")
 }
 
-func (e *Engine) serveRequest(w http.ResponseWriter, r *http.Request, o ServeOptions) {
-	b, pathMode := e.findRoute(o.Domain, r.Host, r.URL.Path)
-	if b == nil {
-		serveError(w, http.StatusNotFound, "no box for this route")
-		return
-	}
-	box := b.spec.Name
+func (e *Engine) serveRequest(w http.ResponseWriter, r *http.Request, port sdk.Port) {
+	box := port.Box().Name
 	reply := func(code int, msg string) {
 		e.serve.count(box, code)
 		serveError(w, code, msg)
 	}
-	b.mu.Lock()
-	a := b.sdks[serveSDK]
-	b.mu.Unlock()
-	if a == nil {
-		reply(http.StatusNotFound, "no box for this route")
-		return
-	}
-	cfg, err := serveLimitsOf(a.config)
+	cfg, err := serveLimitsOf(port.Config())
 	if err != nil {
 		reply(http.StatusInternalServerError, "invalid serve configuration")
 		return
@@ -380,7 +249,7 @@ func (e *Engine) serveRequest(w http.ResponseWriter, r *http.Request, o ServeOpt
 		return
 	}
 
-	// Rate and concurrency of the box, then a script and the request ID.
+	// Rate and concurrency of the box, then the request ID.
 	st := &e.serve
 	st.mu.Lock()
 	if st.limits == nil {
@@ -405,8 +274,9 @@ func (e *Engine) serveRequest(w http.ResponseWriter, r *http.Request, o ServeOpt
 	lim.inflight++
 	st.seq++
 	id := st.seq
-	rr := lim.next
-	lim.next++
+	ch := make(chan serveResponse, 1)
+	pend := &servePending{box: box, ch: ch}
+	st.pending[id] = pend
 	st.mu.Unlock()
 	defer func() {
 		st.mu.Lock()
@@ -444,30 +314,12 @@ func (e *Engine) serveRequest(w http.ResponseWriter, r *http.Request, o ServeOpt
 		Remote  string      `json:"remote"`
 	}{id, r.Method, scheme + "://" + r.Host + r.URL.RequestURI(), headers, base64.StdEncoding.EncodeToString(body), remote})
 
-	ch := make(chan serveResponse, 1)
-	b.mu.Lock()
-	var cands []*script
-	if b.state == BoxRunning {
-		for _, name := range b.order {
-			s := b.scripts[name]
-			if s.run != nil && s.run.subs[serveSDK+":request"] && (s.state == ScriptRunning || s.state == ScriptReady) {
-				cands = append(cands, s)
-			}
-		}
-	}
-	if len(cands) == 0 {
-		b.mu.Unlock()
+	d, err := e.emitServe(port, pend, payload)
+	switch {
+	case errors.Is(err, sdk.ErrNoScript):
 		reply(http.StatusServiceUnavailable, "the box does not serve right now (not running or no serve() call)")
 		return
-	}
-	s := cands[rr%len(cands)]
-	runDone := s.run.ctx.Done()
-	st.mu.Lock()
-	st.pending[id] = &servePending{box: box, script: s.spec.Name, ch: ch}
-	st.mu.Unlock()
-	sent := b.sendEventLocked(&proto.Frame{T: proto.TEvent, SIDs: []string{s.spec.Name}, SDK: serveSDK, Name: "request", P: payload})
-	b.mu.Unlock()
-	if !sent {
+	case err != nil:
 		reply(http.StatusServiceUnavailable, "the box is busy (event queue full)")
 		return
 	}
@@ -480,7 +332,7 @@ func (e *Engine) serveRequest(w http.ResponseWriter, r *http.Request, o ServeOpt
 	case <-timer.C:
 		reply(http.StatusGatewayTimeout, "the script did not answer within "+shortDuration(cfg.timeout))
 		return
-	case <-runDone:
+	case <-d.Done:
 		reply(http.StatusBadGateway, "the script ended before it answered")
 		return
 	case <-r.Context().Done():
@@ -491,19 +343,34 @@ func (e *Engine) serveRequest(w http.ResponseWriter, r *http.Request, o ServeOpt
 	h := w.Header()
 	for _, kv := range res.Headers {
 		ck := http.CanonicalHeaderKey(kv[0])
-		if hopHeaders[ck] || ck == "" || (pathMode && ck == "Set-Cookie") {
+		if hopHeaders[ck] || ck == "" {
 			continue
 		}
 		h.Add(ck, kv[1])
 	}
 	h.Set("X-Content-Type-Options", "nosniff")
-	if pathMode {
-		// All path routes share one origin: a box must not set cookies or run scripts for the others.
-		h.Set("Content-Security-Policy", "sandbox")
-	}
 	e.serve.count(box, res.Status)
 	w.WriteHeader(res.Status)
 	if r.Method != http.MethodHead {
 		_, _ = w.Write(res.Body)
 	}
+}
+
+// emitServe delivers the request event and records which script may answer it. The script is recorded
+// before the frame is queued, so even an immediate answer finds it.
+func (e *Engine) emitServe(port sdk.Port, pend *servePending, payload []byte) (sdk.Delivery, error) {
+	if bp, ok := port.(*boxPort); ok {
+		return bp.emitWith("request", payload, func(script string) {
+			e.serve.mu.Lock()
+			pend.script = script
+			e.serve.mu.Unlock()
+		})
+	}
+	d, err := port.Emit("request", payload)
+	if err == nil {
+		e.serve.mu.Lock()
+		pend.script = d.Script
+		e.serve.mu.Unlock()
+	}
+	return d, err
 }

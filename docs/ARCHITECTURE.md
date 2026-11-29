@@ -73,7 +73,7 @@ tsbox run <script.ts> [--mem 128Mi --cpu 0.5 --pids 64 --start-cpu 0]    # box
                       [--restart no|on-failure[:n]|always] --driver gvisor|firecracker|dev
                       [--health-interval 30s --health-timeout 5s --health-retries 3 --health-start-period 0
                        --on-unhealthy none|restart]                                 # health check
-                      [--profile <name>]
+                      [--profile <name>] [-p <port>:<sdk> | -p auto:<sdk> …]          # ports, like docker -p
                       [--sdk <name|path> …] [--grant <sdk>:<right>=<value> …]
                       [--sdk-config <sdk>:<name>=<value> …] [--storage <name>] [--params '<json>' | --params-file <file>] [-q]
                       [-d [--rm]] [--name <box>]
@@ -267,6 +267,8 @@ for m, err := range c.Attach(ctx, client.CreateRequest{Spec: spec}) { … } // l
 - **Build cache and platform:** unchanged scripts are not rebuilt (key over script directory, SDK modules, core, Deno version; `WithoutBuildCache()` turns it off). Real builds of an engine are limited (dev 4, gVisor and Firecracker 2); store entries unused for 7 days are removed. `WithGVisorPlatform("kvm")` or `TSBOX_PLATFORM` selects the gVisor platform (needs `/dev/kvm`). Without it the driver uses systrap, or kvm if a test sandbox shows that only kvm works on this host.
 - **CPU boost at start (opt-in):** `Limits.StartCPU` (`--start-cpu`, `"startCpu"`) lets the box start with more CPU until all scripts are ready or have ended (at most 30 s); after that `Limits.CPU` applies. If the reset fails, the box is ended. Works under gVisor (cgroup `cpu.max`) and dev on Windows (job object).
 
+- **Ports:** `BoxSpec.Ports` (`PortSpec{Host, SDK}`, `tsbox run -p 8101:serve`, `"ports"` in `tsbox.json`) publish ports of the host, like `docker run -p`. Allowed only in the range of `WithPorts(bind, min, max)` (`tsbox daemon --ports`, `--port-bind`); `Host: 0` (`auto`) takes the next free port when the box is created (updates keep it). The SDK after the colon is activated by the port and must implement `sdk.PortHandler`: the engine listens while the box runs (`Box.Start` fails on a taken port, the end of the run closes it), limits a port to 256 open connections and calls `ServePort(ctx, sdk.Port)` with the listener, the box, the SDK configuration and `Emit` (one subscribed script, in turn). A port belongs to one box (`ErrPortConflict`). `BoxStatus.Ports`, `Engine.Ports`.
+
 ## 5. Protocol v2
 
 `u32 big endian length | JSON object`, 1 byte up to 1 MiB. Unknown fields and types are rejected, IDs are ≤ 2⁵³−1.
@@ -350,7 +352,7 @@ If the process dies, open calls fail with `unavailable`; the next open restarts 
 | `http` | builtin | fetch: host allowlist, https only, IP check while connecting (against SSRF and DNS rebinding), redirects checked, no proxy, no cookies, size and time limit |
 | `echo` | external (Deno) | template for external providers with events |
 | `inbox` | builtin | messages host ⇄ script: event `message` from `Box.Emit`/`tsbox emit`, method `send` → engine event `script_message` |
-| `serve` | builtin | incoming HTTP through the host: right `host` (DNS label, `<label>.<serve domain>`) or `path` (`/hooks/bot`), one route per box and engine (`ErrRouteConflict`); config `token` (secret, Bearer), `timeout` 30 s, `maxBody` 512 KiB, `rate` 50/s, `burst` 100, `concurrency` 16; event `request` `{id, method, url, headers, body (base64), remote}` to one subscribed script (round robin), method `respond` `{id, status 200–599, headers, body}`; the engine filters hop-by-hop and `X-Forwarded-*` headers, sets `X-Forwarded-For/-Proto/-Host` and `nosniff`, and for path routes removes `Set-Cookie` and sets `Content-Security-Policy: sandbox`. `Engine.HTTPHandler`, tsboxd `--serve-addr`/`--serve-domain`, metric `tsbox_serve_requests_total{box,code}` |
+| `serve` | builtin | HTTP on the ports of its box (`sdk.PortHandler`, `tsbox run -p 8101:serve`); config `token` (secret, Bearer), `timeout` 30 s, `maxBody` 512 KiB, `rate` 50/s, `burst` 100, `concurrency` 16; event `request` `{id, method, url, headers, body (base64), remote}` to one subscribed script (round robin), method `respond` `{id, status 200–599, headers, body}`; hop-by-hop and `X-Forwarded-*` headers are replaced, `X-Forwarded-For/-Proto/-Host` and `nosniff` set; metric `tsbox_serve_requests_total{box,code}` |
 | `cron` | builtin | right `schedule` (`[name=]expression`: 5 fields, `@daily`, `@every 30s` …, at most 32), config `timezone`; event `tick`, method `next`; checked when the box is created (`sdk.GrantValidator`) |
 
 ## 7. Security model
@@ -359,7 +361,7 @@ If the process dies, open calls fail with `unavailable`; the next open restarts 
 |---|---|---|---|
 | I1 | Identity only from the channel | box = the driver's pipe, script = init's pipe; the `sid` in the frame is overwritten | E2E `TestIdentityAndStop`, fuzz |
 | I2 | No secret in the box | config stays on the host, `start` frame without secrets, init environment empty; tsboxd stores only references (`file:`/`env:`), `env:` values in memory only | `TestSecretsNotPersisted` (state, inspect, logs, events), `TestCanaryInBoxMemory` (memory of all box processes incl. the sentry's memfd, with positive control) ✅ |
-| I3 | Box without network (incoming HTTP of `serve` arrives as frames, the listener is tsboxd's) | `runsc --network=none`; Deno without `--allow-net` | `TestSiblingsAndNetwork` (TCP, UDP, DNS with a native process) ✅ |
+| I3 | Box without network (ports of boxes are tsboxd's listeners; their SDK forwards as frames) | `runsc --network=none`; Deno without `--allow-net` | `TestSiblingsAndNetwork` (TCP, UDP, DNS with a native process) ✅ |
 | I4 | Script only with its own artifact; no env/write/run/ffi/sys/net | Deno flags, empty environment, own UID | `TestEscape` (incl. `node:`, dynamic imports, workers) ✅ |
 | I5 | Bytes from the box do not crash the host | strict codec, `recover` for providers; sizes without NaN/Inf | 21 fuzz targets for all parsers (`scripts/fuzz.sh`, CI) ✅ |
 | I6 | DoS stays in the box or script | cgroup (no swap, cpu, pids), the kernel OOM hits the largest script, box watchdog with `cgroup.kill`; per script heap, RSS, threads (RLIMIT_NPROC), run time, watchdog; every queue bounded; host OOM hits boxes first (`oom_score_adj` 500, tsboxd −500) | `TestLimits`, `TestThreads`, `TestBoxOOM`, `TestOOMScoreAdj`, `TestLoadManyBoxes` ✅ |

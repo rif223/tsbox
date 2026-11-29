@@ -42,6 +42,7 @@ type Box struct {
 	Profile string            `json:"profile,omitempty"` // rootfs under gVisor (default: default)
 	Driver  string            `json:"driver,omitempty"`  // gvisor | firecracker | dev (required)
 	Labels  map[string]string `json:"labels,omitempty"`
+	Ports   []string          `json:"ports,omitempty"` // like docker -p: "8101:serve", "auto:serve"
 	SDKs    map[string]SDK    `json:"sdks,omitempty"`
 	Scripts map[string]Script `json:"scripts"`
 }
@@ -261,6 +262,13 @@ func (b Box) spec(name, dir string) (tsbox.BoxSpec, error) {
 			return s, fmt.Errorf("label %q: the prefix tsbox. is reserved", k)
 		}
 		s.Labels[k] = v
+	}
+	for _, ps := range b.Ports {
+		p, err := tsbox.ParsePort(ps)
+		if err != nil {
+			return s, err
+		}
+		s.Ports = append(s.Ports, p)
 	}
 	if b.Limits != nil {
 		s.Limits = tsbox.Limits{Memory: int64(b.Limits.Memory), CPU: b.Limits.CPU, PIDs: b.Limits.PIDs, StartCPU: b.Limits.StartCPU}

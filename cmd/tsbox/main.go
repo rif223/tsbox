@@ -244,6 +244,8 @@ func run(args []string) int {
 	quiet := fs.Bool("q", false, "no status messages from tsbox (the warning about missing isolation stays)")
 	storage := fs.String("storage", "", "storage area for kv (default: the script's file name)")
 	prof := fs.String("profile", "", "profile (rootfs under gVisor, default: default; tsbox doctor lists them)")
+	var portArgs multi
+	fs.Var(&portArgs, "p", "publish a port, like docker run -p: <port>:<sdk> or auto:<sdk>, e.g. 8101:serve (repeatable; ports of tsbox daemon --ports)")
 	var labelArgs multi
 	fs.Var(&labelArgs, "label", "label of the box: key=value, e.g. tenant=a for tsbox daemon --tenant-quota (repeatable)")
 	var sf sdkFlags
@@ -349,8 +351,16 @@ func run(args []string) int {
 		return fail("%v", err)
 	}
 	absRefs(uses)
+	var ports []tsbox.PortSpec
+	for _, a := range portArgs {
+		p, err := tsbox.ParsePort(a)
+		if err != nil {
+			return bad("-p: %v", err)
+		}
+		ports = append(ports, p)
+	}
 	spec := tsbox.BoxSpec{
-		Name: *name, Limits: limits, Restart: policy, SDKs: uses, Storage: *storage, Profile: *prof, Driver: *drv, Labels: labels,
+		Name: *name, Limits: limits, Restart: policy, SDKs: uses, Storage: *storage, Profile: *prof, Driver: *drv, Labels: labels, Ports: ports,
 		Scripts: []tsbox.ScriptSpec{{Name: "main", Entry: entry, Limits: sl, Params: rawParams, Health: health}},
 	}
 	if err := spec.Validate(); err != nil {

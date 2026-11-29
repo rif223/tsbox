@@ -69,6 +69,7 @@ type config struct {
 	kvStore          kvstore.Store
 	quotaLabel       string
 	quotaFn          func(tenant string) Quota
+	ports            portRange // ports boxes may get (WithPorts)
 }
 
 // WithoutLogFiles turns off the per-script log files (Box.Logs then returns only new lines).
@@ -167,9 +168,11 @@ type Engine struct {
 	closed  bool
 	wg      sync.WaitGroup
 
-	mu    sync.Mutex
-	boxes map[string]*Box
-	serve serveState // @tsbox/serve: open requests, limits, counters
+	mu      sync.Mutex
+	boxes   map[string]*Box
+	serve   serveState           // @tsbox/serve: open requests, limits, counters
+	portsMu sync.Mutex           // open
+	open    map[string]*boxPorts // open ports by box
 
 	reg       *sdkreg.Registry
 	providers map[string]sdk.Provider
@@ -472,7 +475,7 @@ func (e *Engine) Create(ctx context.Context, spec BoxSpec) (*Box, error) {
 		e.mu.Unlock()
 		return nil, err
 	}
-	if err := e.routeConflictLocked(spec); err != nil {
+	if err := e.checkPortsLocked(&spec, active); err != nil {
 		e.mu.Unlock()
 		return nil, err
 	}
@@ -550,6 +553,7 @@ func (e *Engine) Close(ctx context.Context) error {
 			errs = append(errs, err)
 		}
 	}
+	e.closeAllPorts()
 	e.chMu.Lock()
 	if !e.closed {
 		e.closed = true
