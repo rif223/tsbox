@@ -22,7 +22,7 @@ import (
 // Version of tsbox. Release builds set it from the tag:
 //
 //	go build -ldflags "-X github.com/rif223/tsbox.Version=0.3.0" ./cmd/tsbox
-var Version = "0.6.0-dev"
+var Version = "0.7.0-dev"
 
 // Init runs the internal roles of the binary (tsbox-init in the box, UID switch, test probe) and then
 // exits the process. Otherwise it returns immediately. Must be at the beginning of main.
@@ -153,10 +153,10 @@ type BoxSpec struct {
 	Profile string `json:"profile,omitempty"`
 	// Driver runs the box: "gvisor", "firecracker" or "dev". Required: there is no default driver.
 	Driver string `json:"driver,omitempty"`
-	// Ports publishes ports of the host for the box, like docker run -p: the engine listens on each while
-	// the box runs and hands the connections to the SDK named as target (which must be able to take ports,
-	// e.g. serve for HTTP). The box itself keeps no network. Only ports of WithPorts are allowed.
-	Ports []PortSpec `json:"ports,omitempty"`
+	// Expose makes the box reachable through the gateway of tsboxd at /<box>/ (@tsbox/serve, which it
+	// activates): its scripts register endpoints with serve(handler) and serve("name", handler). The box
+	// itself keeps no network and gets no port.
+	Expose bool `json:"expose,omitempty"`
 }
 
 // ExitReason explains why a script ended.
@@ -304,8 +304,10 @@ type BoxStatus struct {
 	SDKs        []SDKInfo      `json:"sdks,omitempty"`
 	// DroppedEvents counts SDK events that were discarded because of a full queue.
 	DroppedEvents uint64 `json:"droppedEvents,omitempty"`
-	// Ports of the box (auto ports already chosen).
-	Ports []PortSpec `json:"ports,omitempty"`
+	// Expose: reachable through the gateway at /<box>/.
+	Expose bool `json:"expose,omitempty"`
+	// Endpoints the running scripts serve through the gateway ("" = /<box>/, "admin" = /<box>/admin/).
+	Endpoints []string `json:"endpoints,omitempty"`
 }
 
 // ScriptStats are measurements of a script (RSS/threads measured by init, heap reported by the script).

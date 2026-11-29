@@ -21,7 +21,7 @@ Needs [Deno](https://deno.com) 2.9 (`deno` in `PATH` or `TSBOX_DENO`).
 
 ```bash
 # Linux amd64 (other systems: pick the matching archive; Windows: .zip)
-V=0.6.0
+V=0.7.0
 curl -fLO "https://github.com/rif223/tsbox/releases/download/v$V/tsbox_${V}_linux_amd64.tar.gz"
 curl -fLO "https://github.com/rif223/tsbox/releases/download/v$V/SHA256SUMS"
 sha256sum --check --ignore-missing SHA256SUMS
@@ -166,27 +166,26 @@ inbox.on((m) => inbox.send("ack", m.topic));
 import { cron } from "@tsbox/cron";    // --grant 'cron:schedule=nightly=0 3 * * *' --grant 'cron:schedule=@every 5m'
 cron.on("nightly", () => cleanup());
 
-import { serve } from "@tsbox/serve";  // HTTP on a port of the box: tsbox run -p 8101:serve bot.ts
+import { serve } from "@tsbox/serve";  // HTTP through the gateway: tsbox run --expose bot.ts → /bot/
 serve(async (req) => Response.json({ ok: true, got: await req.json() }));
 ```
 
-**Ports and incoming HTTP:** like `docker run -p`, a box publishes ports of the host: `tsbox run -p 8101:serve
-bot.ts` (or `-p auto:serve`, `"ports": ["8101:serve"]` in `tsbox.json`). tsboxd listens on the port while the box
-runs and hands its connections to the SDK after the colon; the box itself still has no network. `serve` speaks
-HTTP: each request becomes an event of one script that called `serve()` (in turn, if several did), its
-`Response` goes back. Ports must be allowed first: `tsbox daemon --ports 8100-8199` (bound to `127.0.0.1`,
-`--port-bind` changes it). Limits of `serve`: bodies 512 KiB, answer within 30 s (`--sdk-config
+**Incoming HTTP (`@tsbox/serve`):** boxes have no network and no ports. tsboxd has one address for incoming
+HTTP, the gateway (`tsbox daemon --gateway 0.0.0.0:8080`), and a box made reachable with `tsbox run --expose
+bot.ts` (`"expose": true` in `tsbox.json`) answers at `http://<host>:8080/bot/`. Its scripts register endpoints:
+`serve(handler)` is `/bot/`, `serve("admin", handler)` is `/bot/admin/`; the handler sees the path without the
+prefix (it is in `X-Forwarded-Prefix`). Limits of `serve`: bodies 512 KiB, answer within 30 s (`--sdk-config
 serve:timeout=10s`), 50 requests/s and 16 at a time per box (`rate`, `burst`, `concurrency`), optional
-`--sdk-config serve:token=env:BOT_TOKEN` (then only `Authorization: Bearer …` gets through). Errors: 401, 413,
-429, 501 (WebSocket), 503 (box not serving, busy), 504 (no answer). Host names, paths and TLS belong to a reverse
-proxy in front, e.g. Caddy: `bot.example.com { reverse_proxy 127.0.0.1:8101 }`. Other SDKs can take ports too
-(Go providers with `sdk.PortHandler`, e.g. for plain TCP).
+`--sdk-config serve:token=env:BOT_TOKEN` (then only `Authorization: Bearer …` gets through). Errors: 401, 404
+(no exposed box), 413, 429, 501 (WebSocket), 503 (box stopped or no script for the endpoint), 504 (no answer).
+All boxes share the gateway's origin, so cookies are dropped and responses are sandboxed. For TLS or a host
+name per box put a reverse proxy in front of the gateway.
 
 ## Operating tsboxd for several users
 
-- **Ports:** `tsbox daemon --ports 8100-8199` / `TSBOX_PORTS` (off by default) and `--port-bind` /
-  `TSBOX_PORT_BIND` (default `127.0.0.1`). A port belongs to one box: a second box with it is refused (`conflict`,
-  HTTP 409). Go: `tsbox.WithPorts`, `Engine.Ports`, `Engine.ServeCounts`.
+- **Gateway:** `tsbox daemon --gateway 0.0.0.0:8080` / `TSBOX_GATEWAY` (off by default, own listener, never the
+  API) reaches exposed boxes at `/<box>/`. `GET /v1/routes` lists them with their endpoints. Go:
+  `Engine.GatewayHandler`, `Engine.Routes`.
 - **Metrics:** `GET /v1/metrics` (Prometheus) on the socket; `tsbox daemon --metrics-addr 127.0.0.1:9464`
   additionally serves only `/metrics` over TCP (box names, states, RAM/CPU, restarts, SDK calls by result).
 - **Tenant quotas:** `tsbox daemon --tenant-label tenant --tenant-quota boxes=10,memory=2Gi,cpu=4` groups boxes by

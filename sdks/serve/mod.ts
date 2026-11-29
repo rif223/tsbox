@@ -3,17 +3,16 @@
  *
  * ```ts
  * import { serve } from "@tsbox/serve";
- * serve(async (req) => {
- *   if (req.method !== "POST") return new Response("nope", { status: 405 });
- *   return Response.json({ ok: true, got: await req.json() });
- * });
+ * serve(async (req) => Response.json({ ok: true }));        // http://<gateway>/<box>/
+ * serve("admin", (req) => new Response("admin area"));      // http://<gateway>/<box>/admin/
  * ```
- * The box publishes a port like with Docker: `tsbox run -p 8101:serve bot.ts` (or `"ports": ["8101:serve"]` in
- * tsbox.json; `auto:serve` takes the next free port of `tsbox daemon --ports`). tsboxd listens on it, the box
- * itself has no network. Each request
- * reaches one script of the box that called `serve()` (in turn, if several did) and must be answered within
- * the configured timeout (default 30 s). Bodies are limited to 512 KiB in both directions; streaming,
- * WebSockets and SSE are not supported. `serve()` keeps the script running.
+ * The box must be exposed (`tsbox run --expose bot.ts`, `"expose": true` in tsbox.json) and tsboxd must run
+ * its gateway (`tsbox daemon --gateway 0.0.0.0:8080`). The box itself has no network and no port: the gateway
+ * hands each request to one script that serves the endpoint (in turn, if several do). The handler sees the
+ * path without the prefix (`/<box>` or `/<box>/<name>`); the prefix is in `X-Forwarded-Prefix` and in
+ * `info.prefix`. Each request must be answered within the configured timeout (default 30 s). Bodies are limited
+ * to 512 KiB in both directions; streaming, WebSockets and SSE are not supported. All boxes share the
+ * gateway's origin, so cookies are dropped. `serve()` keeps the script running.
  * @module
  */
 import { call, on } from "@tsbox/core";
@@ -23,8 +22,12 @@ export const MAX_BODY = 512 << 10;
 
 /** Information about a request that is not part of the standard Request. */
 export interface RequestInfo {
-  /** Address of the client as tsboxd saw it (also in X-Forwarded-For). */
+  /** Address of the client as the gateway saw it (also in X-Forwarded-For). */
   remoteAddr: string;
+  /** The endpoint: "" for the default one, else its name. */
+  endpoint: string;
+  /** What the gateway removed from the path, e.g. "/bot" or "/bot/admin"; prepend it to absolute links. */
+  prefix: string;
 }
 
 /** Handles a request; an exception or a non-Response result becomes a 500. */
@@ -32,12 +35,16 @@ export type Handler = (req: Request, info: RequestInfo) => Response | Promise<Re
 
 interface Incoming {
   id: number;
+  endpoint?: string;
   method: string;
   url: string;
   headers: [string, string][];
   body?: string;
   remote?: string;
 }
+
+const handlers = new Map<string, Handler>();
+let unsubscribe: (() => void) | undefined;
 
 function toBase64(b: Uint8Array): string {
   let s = "";
@@ -65,12 +72,20 @@ async function answer(r: Incoming, res: Response): Promise<void> {
   await call("serve", "respond", { id: r.id, status, headers, body: body.length ? toBase64(body) : undefined });
 }
 
-async function handle(handler: Handler, r: Incoming): Promise<void> {
+async function handle(r: Incoming): Promise<void> {
+  const endpoint = r.endpoint ?? "";
+  const handler = handlers.get(endpoint);
   let res: Response;
   try {
+    if (!handler) throw new Error(`no handler for the endpoint "${endpoint}"`);
     const init: RequestInit = { method: r.method, headers: r.headers };
     if (r.body && r.method !== "GET" && r.method !== "HEAD") init.body = fromBase64(r.body);
-    const out = await handler(new Request(r.url, init), { remoteAddr: r.remote ?? "" });
+    const req = new Request(r.url, init);
+    const out = await handler(req, {
+      remoteAddr: r.remote ?? "",
+      endpoint,
+      prefix: req.headers.get("x-forwarded-prefix") ?? "",
+    });
     if (!(out instanceof Response)) throw new TypeError("the serve handler must return a Response");
     res = out;
   } catch (e) {
@@ -84,7 +99,30 @@ async function handle(handler: Handler, r: Incoming): Promise<void> {
   }
 }
 
-/** Answers the requests of the box's route with `handler`. Returns the function that stops serving. */
-export function serve(handler: Handler): () => void {
-  return on<Incoming>("serve", "request", (r) => void handle(handler, r));
+/**
+ * Serves an endpoint of the box: `serve(handler)` the default one (/<box>/), `serve("admin", handler)` the
+ * endpoint "admin" (/<box>/admin/; a-z, 0-9, _ and -). A later call for the same endpoint replaces the
+ * handler. Returns the function that stops serving it.
+ */
+export function serve(handler: Handler): () => void;
+export function serve(name: string, handler: Handler): () => void;
+export function serve(a: string | Handler, b?: Handler): () => void {
+  const name = typeof a === "string" ? a : "";
+  const handler = typeof a === "string" ? b : a;
+  if (typeof handler !== "function") throw new TypeError("serve: a handler function is required");
+  const fresh = !handlers.has(name);
+  handlers.set(name, handler);
+  unsubscribe ??= on<Incoming>("serve", "request", (r) => void handle(r));
+  if (fresh) {
+    call("serve", "endpoint", { name }).catch((e) => console.error(`serve: endpoint "${name}":`, e));
+  }
+  return () => {
+    if (handlers.get(name) !== handler) return;
+    handlers.delete(name);
+    call("serve", "endpoint", { name, remove: true }).catch(() => {});
+    if (handlers.size === 0) {
+      unsubscribe?.();
+      unsubscribe = undefined;
+    }
+  };
 }

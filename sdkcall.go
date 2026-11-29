@@ -133,6 +133,8 @@ type scriptRun struct {
 	subs     map[string]bool // "sdk:event"
 	inflight map[string]int  // "sdk.method"
 	total    int
+	// endpoints the script serves through the gateway (@tsbox/serve; "" is the default endpoint).
+	endpoints map[string]bool
 }
 
 type bucket struct {
@@ -158,7 +160,7 @@ func (b *bucket) take(rate float64, burst int) bool {
 func newRun(id int) *scriptRun {
 	ctx, cancel := context.WithCancel(context.Background())
 	return &scriptRun{id: id, ctx: ctx, cancel: cancel, sessions: map[string]*session{}, subs: map[string]bool{},
-		inflight: map[string]int{}}
+		inflight: map[string]int{}, endpoints: map[string]bool{}}
 }
 
 // endRunLocked ends all sessions of a run (Handler.Close in its own goroutine).

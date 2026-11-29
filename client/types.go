@@ -33,6 +33,25 @@ type Info struct {
 	Socket   string             `json:"socket"`
 	Running  int                `json:"running"` // boxes that have not ended
 	Boxes    int                `json:"boxes"`
+	// Gateway is the address of the gateway (tsbox daemon --gateway) that reaches exposed boxes at /<box>/;
+	// "" if it is off.
+	Gateway string `json:"gateway,omitempty"`
+}
+
+// RouteList answers GET /v1/routes: the gateway and the exposed boxes (also stopped ones).
+type RouteList struct {
+	Gateway string      `json:"gateway,omitempty"` // address of the gateway; "" if it is off
+	Routes  []RouteInfo `json:"routes"`
+}
+
+// RouteInfo is an exposed box: reachable through the gateway at Path (/<box>/).
+type RouteInfo struct {
+	Box     string         `json:"box"`
+	Project string         `json:"project,omitempty"` // label tsbox.project
+	State   tsbox.BoxState `json:"state"`
+	Path    string         `json:"path"`
+	// Endpoints the running scripts serve: "" is /<box>/, "admin" is /<box>/admin/.
+	Endpoints []string `json:"endpoints"`
 }
 
 // CreateRequest creates a box (POST /v1/boxes).

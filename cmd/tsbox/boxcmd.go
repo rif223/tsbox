@@ -122,7 +122,7 @@ func psCmd(args []string) int {
 			return 0
 		}
 		w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-		fmt.Fprintln(w, "BOX\tSTATE\tSCRIPTS\tDRIVER\tUPTIME\tPORTS\tPROJECT")
+		fmt.Fprintln(w, "BOX\tSTATE\tSCRIPTS\tDRIVER\tUPTIME\tROUTE\tPROJECT")
 		for _, b := range boxes {
 			ready := 0
 			for _, s := range b.Scripts {
@@ -153,13 +153,9 @@ func psCmd(args []string) int {
 			if proj == "" {
 				proj = "-"
 			}
-			ports := make([]string, 0, len(b.Ports))
-			for _, p := range b.Ports {
-				ports = append(ports, p.String())
-			}
-			pl := strings.Join(ports, ",")
-			if pl == "" {
-				pl = "-"
+			pl := "-"
+			if b.Expose {
+				pl = "/" + b.Name + "/"
 			}
 			fmt.Fprintf(w, "%s\t%s\t%d/%d\t%s\t%s\t%s\t%s\n", b.Name, state, ready, len(b.Scripts), b.Driver, up, pl, proj)
 		}

@@ -189,18 +189,14 @@ func TestParseHealth(t *testing.T) {
 	}
 }
 
-func TestParsePorts(t *testing.T) {
+func TestParseExpose(t *testing.T) {
 	dir := t.TempDir()
 	write(t, dir, "a.ts", "")
-	p, err := Parse([]byte(`{"boxes":{"x":{"driver":"dev","ports":["8101:serve","auto:serve"],"scripts":{"m":{"entry":"a.ts"}}}}}`), dir)
+	p, err := Parse([]byte(`{"boxes":{"x":{"driver":"dev","expose":true,"scripts":{"m":{"entry":"a.ts"}}},"y":{"driver":"dev","scripts":{"m":{"entry":"a.ts"}}}}}`), dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []tsbox.PortSpec{{Host: 8101, SDK: "serve"}, {Host: 0, SDK: "serve"}}
-	if got := p.Boxes[0].Spec.Ports; len(got) != 2 || got[0] != want[0] || got[1] != want[1] {
-		t.Fatalf("ports %+v", got)
-	}
-	if _, err := Parse([]byte(`{"boxes":{"x":{"driver":"dev","ports":["8101"],"scripts":{"m":{"entry":"a.ts"}}}}}`), dir); err == nil {
-		t.Fatal("port without SDK accepted")
+	if !p.Boxes[0].Spec.Expose || p.Boxes[1].Spec.Expose {
+		t.Fatalf("expose %v %v", p.Boxes[0].Spec.Expose, p.Boxes[1].Spec.Expose)
 	}
 }

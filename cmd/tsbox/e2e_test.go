@@ -11,6 +11,9 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
+	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -775,5 +778,54 @@ func TestKVAPI(t *testing.T) {
 	}
 	if _, err := cl.KVEntries(ctx, "kvapi", "main", "", -1); err != nil {
 		t.Fatalf("limit -1 means the default: %v", err)
+	}
+}
+
+func TestRoutesAPI(t *testing.T) {
+	gl, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gwAddr := gl.Addr().String()
+	gl.Close()
+	c := newCLI(t, "TSBOX_GATEWAY="+gwAddr)
+	c.ok("run", "-d", "--name", "web", "--expose", "testdata/sdk/serve.ts")
+	if out := c.ok("ps"); !strings.Contains(out, "/web/") {
+		t.Fatalf("ps without the route:\n%s", out)
+	}
+	cl := c.client()
+	defer cl.Close()
+	ctx := context.Background()
+	info, err := cl.Info(ctx)
+	if err != nil || info.Gateway != gwAddr {
+		t.Fatalf("info gateway %q %v", info.Gateway, err)
+	}
+	var list client.RouteList
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		list, err = cl.Routes(ctx)
+		if err == nil && len(list.Routes) == 1 && len(list.Routes[0].Endpoints) == 2 || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	if err != nil || list.Gateway != gwAddr || len(list.Routes) != 1 {
+		t.Fatalf("routes %+v %v", list, err)
+	}
+	if r := list.Routes[0]; r.Box != "web" || r.Path != "/web/" || strings.Join(r.Endpoints, ",") != ",admin" {
+		t.Fatalf("route %+v", r)
+	}
+	res, err := http.Get("http://" + gwAddr + "/web/admin/x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	if res.StatusCode != 200 || !strings.Contains(string(body), `"prefix":"/web/admin"`) {
+		t.Fatalf("through the gateway: %d %s", res.StatusCode, body)
+	}
+	c.ok("stop", "web")
+	if list, err = cl.Routes(ctx); err != nil || len(list.Routes) != 1 || len(list.Routes[0].Endpoints) != 0 {
+		t.Fatalf("stopped box: %+v %v", list, err)
 	}
 }

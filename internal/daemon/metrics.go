@@ -172,9 +172,9 @@ func (d *Daemon) writeMetrics(ctx context.Context, w io.Writer) {
 		m.head("tsbox_sdk_calls_total", "counter", "Finished SDK calls by result (ok or error code).")
 		m.val("tsbox_sdk_calls_total", float64(c.Count), "box", c.Box, "sdk", c.SDK, "method", c.Method, "code", c.Code)
 	}
-	for _, c := range d.e.ServeCounts() {
-		m.head("tsbox_serve_requests_total", "counter", "Requests of @tsbox/serve by status code (499: the client went away).")
-		m.val("tsbox_serve_requests_total", float64(c.Count), "box", c.Box, "code", strconv.Itoa(c.Code))
+	for _, c := range d.e.GatewayCounts() {
+		m.head("tsbox_gateway_requests_total", "counter", "Requests of the gateway by box and status code.")
+		m.val("tsbox_gateway_requests_total", float64(c.Count), "box", c.Box, "code", strconv.Itoa(c.Code))
 	}
 	for _, t := range d.e.Tenants() {
 		m.head("tsbox_tenant_boxes", "gauge", "Boxes of the tenant (engine-loaded).")
@@ -209,6 +209,24 @@ func (d *Daemon) serveMetrics(ctx context.Context, addr string) (func(), error) 
 		BaseContext: func(net.Listener) context.Context { return ctx }}
 	go func() { _ = srv.Serve(ln) }()
 	d.log.Info("metrics", "addr", ln.Addr().String())
+	return func() {
+		sctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		_ = srv.Shutdown(sctx)
+	}, nil
+}
+
+// serveGateway serves the gateway on its own listener (never the API's).
+func (d *Daemon) serveGateway(ctx context.Context, addr string) (func(), error) {
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return nil, fmt.Errorf("gateway address %s: %w", addr, err)
+	}
+	srv := &http.Server{Handler: d.e.GatewayHandler(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 60 * time.Second,
+		WriteTimeout: 6 * time.Minute, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10,
+		BaseContext: func(net.Listener) context.Context { return ctx }}
+	go func() { _ = srv.Serve(ln) }()
+	d.log.Info("gateway", "addr", ln.Addr().String())
 	return func() {
 		sctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		defer cancel()

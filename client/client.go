@@ -288,6 +288,13 @@ func (c *Client) CheckHealth(ctx context.Context, name, script string) ([]tsbox.
 	return out, c.call(ctx, http.MethodPost, path, nil, &out)
 }
 
+// Routes returns the gateway and the exposed boxes with their endpoints (GET /v1/routes). An older tsboxd
+// answers with HTTP 404.
+func (c *Client) Routes(ctx context.Context) (RouteList, error) {
+	var out RouteList
+	return out, c.call(ctx, http.MethodGet, "/routes", nil, &out)
+}
+
 // KVNamespaces lists the namespaces of @tsbox/kv (storage area and script) that hold data. A daemon whose
 // store cannot list them answers with the code "not_supported"; an older tsboxd without this API with HTTP 404.
 func (c *Client) KVNamespaces(ctx context.Context) ([]kvstore.NamespaceInfo, error) {

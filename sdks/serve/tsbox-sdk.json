@@ -2,7 +2,7 @@
   "name": "serve",
   "version": "0.1.0",
   "tsbox": "^0.1",
-  "description": "HTTP on a port of the box (tsbox run -p 8101:serve): requests become events, the script answers (the box keeps no network)",
+  "description": "HTTP through the gateway of tsboxd for exposed boxes (tsbox run --expose): requests to /<box>/ become events, the script answers (the box keeps no network)",
   "provider": { "builtin": "serve" },
   "config": {
     "token": {
@@ -28,6 +28,15 @@
     }
   },
   "methods": {
+    "endpoint": {
+      "rate": "10/s",
+      "burst": 20,
+      "concurrency": 2,
+      "maxParams": "256",
+      "maxResult": "64",
+      "timeout": "5s",
+      "description": "register (or remove) an endpoint: {name, remove}; \"\" is /<box>/, \"admin\" is /<box>/admin/"
+    },
     "respond": {
       "rate": "500/s",
       "burst": 500,
@@ -39,6 +48,6 @@
     }
   },
   "events": {
-    "request": { "description": "an HTTP request: {id, method, url, headers, body (base64), remote}" }
+    "request": { "description": "an HTTP request: {id, endpoint, method, url, headers, body (base64), remote}" }
   }
 }

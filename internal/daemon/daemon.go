@@ -25,6 +25,8 @@ import (
 
 // Config controls the daemon.
 type Config struct {
+	// Gateway serves the gateway (/<box>/ → exposed box) on this TCP address; "" = off.
+	Gateway     string
 	StateDir    string
 	Socket      string        // path of the socket
 	System      bool          // system daemon: socket 0660 for the group Group, no idle exit
@@ -149,6 +151,15 @@ func Run(ctx context.Context, cfg Config) error {
 			return err
 		}
 		defer stopMetrics()
+	}
+	if cfg.Gateway != "" {
+		stopGateway, err := d.serveGateway(baseCtx, cfg.Gateway)
+		if err != nil {
+			_ = ln.Close()
+			_ = e.Close(context.Background())
+			return err
+		}
+		defer stopGateway()
 	}
 	d.restore(baseCtx)
 	srvErr := make(chan error, 1)
@@ -406,9 +417,6 @@ func (d *Daemon) create(ctx context.Context, req client.CreateRequest, attached 
 		if errors.Is(err, tsbox.ErrQuotaExceeded) {
 			return nil, &client.Error{Status: 409, Code: "quota", Message: err.Error()}
 		}
-		if errors.Is(err, tsbox.ErrPortConflict) {
-			return nil, &client.Error{Status: 409, Code: "conflict", Message: err.Error()}
-		}
 		return nil, invalid(err)
 	}
 	r.mu.Lock()
@@ -472,9 +480,6 @@ func (d *Daemon) start(ctx context.Context, r *record, env map[string]string) er
 	if err != nil {
 		if errors.Is(err, tsbox.ErrQuotaExceeded) {
 			return &client.Error{Status: 409, Code: "quota", Message: err.Error()}
-		}
-		if errors.Is(err, tsbox.ErrPortConflict) {
-			return &client.Error{Status: 409, Code: "conflict", Message: err.Error()}
 		}
 		return &client.Error{Status: 500, Code: "internal", Message: err.Error()}
 	}

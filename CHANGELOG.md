@@ -5,6 +5,36 @@ versions are the tags `v<version>` (see CONTRIBUTING.md, Releases).
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-11-29
+
+### Added
+
+- **Gateway and exposed boxes, without any ports:** `tsbox daemon --gateway 0.0.0.0:8080` (`TSBOX_GATEWAY`) is
+  the one address for incoming HTTP. A box made reachable with `tsbox run --expose` (`"expose": true` in
+  `tsbox.json`, `BoxSpec.Expose`; it activates `@tsbox/serve`) answers at `http://<host>:8080/<box>/`. Box names
+  are unique per daemon, so the path is too. Its scripts register endpoints: `serve(handler)` is `/<box>/`,
+  `serve("admin", handler)` is `/<box>/admin/` (several scripts with the same endpoint take requests in turn).
+  The gateway hands each request to the box inside tsboxd: the box keeps no network and gets no port. The
+  handler sees the path without the prefix, which comes as `X-Forwarded-Prefix` (and `info.prefix`);
+  redirects to absolute paths keep it; `/<box>` redirects to `/<box>/`. The client address in
+  `X-Forwarded-For` is the gateway's view and cannot be faked. All boxes share the gateway's origin, so
+  responses lose `Set-Cookie` and get `Content-Security-Policy: sandbox`. Not exposed or unknown boxes answer
+  404, stopped ones and boxes without a script for the endpoint 503, WebSocket upgrades 501. The limits and the
+  token of `serve` apply as before.
+- `GET /v1/routes` lists the gateway and the exposed boxes (also stopped ones) with their path and endpoints;
+  `/v1/info` reports the gateway; `BoxStatus.Expose` and `BoxStatus.Endpoints`; `tsbox ps` has a `ROUTE`
+  column; metric `tsbox_gateway_requests_total{box,code}`. Go: `Engine.GatewayHandler`, `Engine.Routes`,
+  `Engine.GatewayCounts`, `client.Routes`.
+
+### Removed
+
+- **Ports of boxes (0.6.0):** `tsbox run -p`, `"ports"` in `tsbox.json`, `BoxSpec.Ports`/`BoxStatus.Ports`,
+  `PortSpec`, `ParsePort`, `ParsePortRange`, `WithPorts`, `Engine.Ports`, `ErrPortConflict`,
+  `tsbox daemon --ports`/`--port-bind` (`TSBOX_PORTS`, `TSBOX_PORT_BIND`), `sdk.PortHandler`/`sdk.Port`, and
+  `Engine.ServeCounts` with the metric `tsbox_serve_requests_total` (now `tsbox_gateway_requests_total`).
+  Boxes no longer open ports on the host: replace `-p 8101:serve` by `--expose` and reach the box through the
+  gateway at `/<box>/`.
+
 ## [0.6.0] - 2026-11-29
 
 ### Added

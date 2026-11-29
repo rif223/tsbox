@@ -1,9 +1,9 @@
-// @tsbox/serve test script: the path after the route selects the behavior.
+// @tsbox/serve test script: the path selects the behavior; "admin" is a second endpoint.
 import { ready, script } from "@tsbox/core";
 import { serve } from "@tsbox/serve";
 
 serve(async (req, info) => {
-  const path = new URL(req.url).pathname.replace(/^\/hooks\/[a-z0-9-]+/, "");
+  const path = new URL(req.url).pathname;
   switch (path) {
     case "/echo":
       return new Response(await req.text(), {
@@ -18,7 +18,11 @@ serve(async (req, info) => {
         remote: info.remoteAddr,
         fwdFor: req.headers.get("x-forwarded-for"),
         fwdHost: req.headers.get("x-forwarded-host"),
+        prefix: info.prefix,
+        endpoint: info.endpoint,
       });
+    case "/redir":
+      return new Response(null, { status: 302, headers: { location: "/info" } });
     case "/slow":
       await new Promise(() => {});
       break;
@@ -29,4 +33,9 @@ serve(async (req, info) => {
   }
   return new Response("not here", { status: 404 });
 });
+
+serve(
+  "admin",
+  (req, info) => Response.json({ endpoint: info.endpoint, prefix: info.prefix, path: new URL(req.url).pathname }),
+);
 ready();

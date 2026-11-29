@@ -42,7 +42,7 @@ type Box struct {
 	Profile string            `json:"profile,omitempty"` // rootfs under gVisor (default: default)
 	Driver  string            `json:"driver,omitempty"`  // gvisor | firecracker | dev (required)
 	Labels  map[string]string `json:"labels,omitempty"`
-	Ports   []string          `json:"ports,omitempty"` // like docker -p: "8101:serve", "auto:serve"
+	Expose  bool              `json:"expose,omitempty"` // reachable through the gateway at /<box>/
 	SDKs    map[string]SDK    `json:"sdks,omitempty"`
 	Scripts map[string]Script `json:"scripts"`
 }
@@ -263,13 +263,7 @@ func (b Box) spec(name, dir string) (tsbox.BoxSpec, error) {
 		}
 		s.Labels[k] = v
 	}
-	for _, ps := range b.Ports {
-		p, err := tsbox.ParsePort(ps)
-		if err != nil {
-			return s, err
-		}
-		s.Ports = append(s.Ports, p)
-	}
+	s.Expose = b.Expose
 	if b.Limits != nil {
 		s.Limits = tsbox.Limits{Memory: int64(b.Limits.Memory), CPU: b.Limits.CPU, PIDs: b.Limits.PIDs, StartCPU: b.Limits.StartCPU}
 	}

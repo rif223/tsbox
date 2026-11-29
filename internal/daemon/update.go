@@ -103,9 +103,6 @@ func (d *Daemon) update(ctx context.Context, r *record, spec tsbox.BoxSpec, env 
 		if errors.Is(err, tsbox.ErrQuotaExceeded) {
 			return &client.Error{Status: 409, Code: "quota", Message: err.Error()}
 		}
-		if errors.Is(err, tsbox.ErrPortConflict) {
-			return &client.Error{Status: 409, Code: "conflict", Message: err.Error()}
-		}
 		return invalid(err)
 	}
 	r.mu.Lock()

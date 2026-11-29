@@ -39,6 +39,7 @@ func (d *Daemon) routes() http.Handler {
 	m.HandleFunc("GET /v1/events", d.hEvents)
 	m.HandleFunc("GET /v1/metrics", d.hMetrics)
 	m.HandleFunc("GET /v1/tenants", d.quick(d.hTenants))
+	m.HandleFunc("GET /v1/routes", d.quick(d.hRoutes))
 	m.HandleFunc("GET /v1/kv", d.quick(d.hKVList))
 	m.HandleFunc("GET /v1/kv/{storage}/{script}", d.quick(d.hKVEntries))
 	m.HandleFunc("POST /v1/sdks/{name}/release", d.quick(d.hReleaseSDK))
@@ -142,7 +143,27 @@ func (d *Daemon) hInfo(w http.ResponseWriter, _ *http.Request) {
 	}
 	writeJSON(w, 200, client.Info{Version: tsbox.Version, API: client.APIVersion, Build: d.build, PID: os.Getpid(),
 		Mode: mode, Autostarted: d.cfg.Autostarted, Idle: idle,
-		Drivers: d.e.Drivers(), StateDir: d.cfg.StateDir, Socket: d.cfg.Socket, Running: d.running(), Boxes: len(d.records())})
+		Drivers: d.e.Drivers(), StateDir: d.cfg.StateDir, Socket: d.cfg.Socket, Running: d.running(), Boxes: len(d.records()),
+		Gateway: d.cfg.Gateway})
+}
+
+// hRoutes lists the gateway and the exposed boxes, also stopped ones (GET /v1/routes).
+func (d *Daemon) hRoutes(w http.ResponseWriter, _ *http.Request) {
+	out := client.RouteList{Gateway: d.cfg.Gateway, Routes: []client.RouteInfo{}}
+	for _, rec := range d.records() {
+		v := rec.view(d)
+		if !v.Expose {
+			continue
+		}
+		eps := v.Endpoints
+		if eps == nil {
+			eps = []string{}
+		}
+		out.Routes = append(out.Routes, client.RouteInfo{Box: v.Name, Project: v.Labels[client.LabelProject], State: v.State,
+			Path: "/" + v.Name + "/", Endpoints: eps})
+	}
+	sort.Slice(out.Routes, func(i, j int) bool { return out.Routes[i].Box < out.Routes[j].Box })
+	writeJSON(w, 200, out)
 }
 
 func (d *Daemon) hList(w http.ResponseWriter, r *http.Request) {

@@ -1,9 +1,10 @@
 package tsbox
 
-// @tsbox/serve: HTTP on the ports of a box (BoxSpec.Ports, tsbox run -p 8101:serve). The engine listens on
-// the port while the box runs (ports.go); serve speaks HTTP on its connections, a request becomes the
-// event "request" of one script, which answers with the method "respond". The box never gets a network;
-// host names, paths and TLS are the business of a reverse proxy in front.
+// @tsbox/serve: HTTP for boxes without network. A box that is exposed (BoxSpec.Expose, tsbox run --expose)
+// is reachable through the gateway of tsboxd at /<box>/ (gateway.go); its scripts register endpoints with
+// serve(handler) (the default endpoint, /<box>/) or serve("admin", handler) (/<box>/admin/). A request
+// becomes the event "request" of one script that serves the endpoint, which answers with the method
+// "respond". No port is opened for a box: the gateway hands the request over inside tsboxd.
 
 import (
 	"context"
@@ -15,11 +16,13 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/rif223/tsbox/internal/proto"
 	"github.com/rif223/tsbox/manifest"
 	"github.com/rif223/tsbox/sdk"
 )
@@ -30,20 +33,17 @@ const (
 	serveMaxHeaders = 64
 	serveMaxConc    = 256 // per box
 	serveMaxTimeout = 5 * time.Minute
+	maxEndpoints    = 16 // per script
 )
+
+// endpointName is the name of an endpoint other than the default one: a single path segment.
+var endpointName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
 
 // hopHeaders are never forwarded in either direction (RFC 9110 §7.6.1), nor are the ones tsboxd sets itself.
 var hopHeaders = map[string]bool{
 	"Connection": true, "Keep-Alive": true, "Proxy-Connection": true, "Proxy-Authenticate": true,
 	"Proxy-Authorization": true, "Te": true, "Trailer": true, "Transfer-Encoding": true, "Upgrade": true,
 	"Content-Length": true,
-}
-
-// ServeCount counts answered requests per box and status code (since the engine started).
-type ServeCount struct {
-	Box   string `json:"box"`
-	Code  int    `json:"code"`
-	Count uint64 `json:"count"`
 }
 
 type serveResponse struct {
@@ -60,6 +60,7 @@ type servePending struct {
 type serveLimit struct {
 	bucket   bucket
 	inflight int
+	next     map[string]int // round robin over the scripts of an endpoint
 }
 
 // serveState belongs to the engine.
@@ -68,42 +69,10 @@ type serveState struct {
 	seq     uint64
 	pending map[uint64]*servePending
 	limits  map[string]*serveLimit
-	counts  map[serveCountKey]uint64
 }
 
-type serveCountKey struct {
-	box  string
-	code int
-}
-
-func (st *serveState) count(box string, code int) {
-	st.mu.Lock()
-	if st.counts == nil {
-		st.counts = map[serveCountKey]uint64{}
-	}
-	st.counts[serveCountKey{box, code}]++
-	st.mu.Unlock()
-}
-
-// ServeCounts returns the request counters of @tsbox/serve, sorted by box and code.
-func (e *Engine) ServeCounts() []ServeCount {
-	e.serve.mu.Lock()
-	out := make([]ServeCount, 0, len(e.serve.counts))
-	for k, n := range e.serve.counts {
-		out = append(out, ServeCount{Box: k.box, Code: k.code, Count: n})
-	}
-	e.serve.mu.Unlock()
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].Box != out[j].Box {
-			return out[i].Box < out[j].Box
-		}
-		return out[i].Code < out[j].Code
-	})
-	return out
-}
-
-// serveProvider is the provider of @tsbox/serve: ServePort speaks HTTP on a port of the box, respond hands
-// the answer to the waiting request.
+// serveProvider is the provider of @tsbox/serve: endpoint registers what a script serves, respond hands the
+// answer to the waiting request.
 type serveProvider struct{ e *Engine }
 
 func (p serveProvider) ValidateGrants(_ sdk.Grants, c sdk.Config) error {
@@ -143,6 +112,33 @@ func serveLimitsOf(c sdk.Config) (serveCfg, error) {
 
 func (p serveProvider) Open(_ context.Context, s sdk.Session) (sdk.Handler, error) {
 	r := sdk.NewRouter(s)
+	sdk.Method(r, "endpoint", func(_ context.Context, s sdk.Session, q struct {
+		Name   string `json:"name"`
+		Remove bool   `json:"remove"`
+	}) (any, error) {
+		if q.Name != "" && !endpointName.MatchString(q.Name) {
+			return nil, sdk.Errorf(sdk.InvalidArgument, "endpoint %q: a-z, 0-9, _ and -, at most 32 characters", q.Name)
+		}
+		b, ok := p.e.Box(s.Box().Name)
+		if !ok {
+			return nil, sdk.Errorf(sdk.Unavailable, "box is gone")
+		}
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		sc := b.scripts[s.Script().Name]
+		if sc == nil || sc.run == nil {
+			return nil, sdk.Errorf(sdk.Unavailable, "script ended")
+		}
+		if q.Remove {
+			delete(sc.run.endpoints, q.Name)
+		} else {
+			if !sc.run.endpoints[q.Name] && len(sc.run.endpoints) >= maxEndpoints {
+				return nil, sdk.Errorf(sdk.QuotaExceeded, "at most %d endpoints per script", maxEndpoints)
+			}
+			sc.run.endpoints[q.Name] = true
+		}
+		return map[string]any{}, nil
+	})
 	sdk.Method(r, "respond", func(_ context.Context, s sdk.Session, q struct {
 		ID      uint64      `json:"id"`
 		Status  int         `json:"status"`
@@ -173,23 +169,55 @@ func (p serveProvider) Open(_ context.Context, s sdk.Session) (sdk.Handler, erro
 	return r, nil
 }
 
-// ServePort speaks HTTP on the port until the box ends (sdk.PortHandler).
-func (p serveProvider) ServePort(ctx context.Context, port sdk.Port) error {
-	srv := &http.Server{
-		Handler:           http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { p.e.serveRequest(w, r, port) }),
-		ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 60 * time.Second, WriteTimeout: serveMaxTimeout + time.Minute,
-		IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10,
-		BaseContext: func(net.Listener) context.Context { return ctx },
+// endpointsLocked returns the endpoints the running scripts of the box serve, sorted ("" first). Under b.mu.
+func (b *Box) endpointsLocked() []string {
+	set := map[string]bool{}
+	if b.state == BoxRunning {
+		for _, s := range b.scripts {
+			if s.run == nil || !s.run.subs[serveSDK+":request"] || (s.state != ScriptRunning && s.state != ScriptReady) {
+				continue
+			}
+			for name := range s.run.endpoints {
+				set[name] = true
+			}
+		}
 	}
-	go func() {
-		<-ctx.Done()
-		_ = srv.Close()
-	}()
-	err := srv.Serve(port.Listener())
-	if errors.Is(err, http.ErrServerClosed) || ctx.Err() != nil {
-		return nil
+	out := make([]string, 0, len(set))
+	for name := range set {
+		out = append(out, name)
 	}
-	return err
+	sort.Strings(out)
+	return out
+}
+
+// Route is a box that is reachable through the gateway (see Engine.Routes).
+type Route struct {
+	Box string `json:"box"`
+	// Path of the default endpoint at the gateway: /<box>/.
+	Path string `json:"path"`
+	// Endpoints the running scripts serve: "" is the default endpoint (/<box>/), others are /<box>/<name>/.
+	Endpoints []string `json:"endpoints"`
+	Running   bool     `json:"running"`
+}
+
+// Routes lists the exposed boxes (BoxSpec.Expose), sorted by box.
+func (e *Engine) Routes() []Route {
+	e.mu.Lock()
+	list := make([]*Box, 0, len(e.boxes))
+	for _, b := range e.boxes {
+		if b.spec.Expose {
+			list = append(list, b)
+		}
+	}
+	e.mu.Unlock()
+	out := make([]Route, 0, len(list))
+	for _, b := range list {
+		b.mu.Lock()
+		out = append(out, Route{Box: b.spec.Name, Path: "/" + b.spec.Name + "/", Endpoints: b.endpointsLocked(), Running: b.state == BoxRunning})
+		b.mu.Unlock()
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Box < out[j].Box })
+	return out
 }
 
 func serveError(w http.ResponseWriter, code int, msg string) {
@@ -203,27 +231,33 @@ func serveError(w http.ResponseWriter, code int, msg string) {
 	_, _ = io.WriteString(w, msg+"\n")
 }
 
-func (e *Engine) serveRequest(w http.ResponseWriter, r *http.Request, port sdk.Port) {
-	box := port.Box().Name
-	reply := func(code int, msg string) {
-		e.serve.count(box, code)
-		serveError(w, code, msg)
+// serveRequest hands r to one script of b that serves the endpoint and writes its answer. path is the
+// request path without the prefix, prefix what the gateway removed. Returns the status code.
+func (e *Engine) serveRequest(w http.ResponseWriter, r *http.Request, b *Box, endpoint, prefix, path string) int {
+	box := b.spec.Name
+	b.mu.Lock()
+	a := b.sdks[serveSDK]
+	b.mu.Unlock()
+	if a == nil {
+		serveError(w, http.StatusNotFound, "box "+box+" does not use @tsbox/serve")
+		return http.StatusNotFound
 	}
-	cfg, err := serveLimitsOf(port.Config())
+	reply := func(code int, msg string) int {
+		serveError(w, code, msg)
+		return code
+	}
+	cfg, err := serveLimitsOf(a.config)
 	if err != nil {
-		reply(http.StatusInternalServerError, "invalid serve configuration")
-		return
+		return reply(http.StatusInternalServerError, "invalid serve configuration")
 	}
 	if r.Header.Get("Upgrade") != "" {
-		reply(http.StatusNotImplemented, "upgrades (WebSocket) are not supported")
-		return
+		return reply(http.StatusNotImplemented, "upgrades (WebSocket) are not supported")
 	}
 	if cfg.token != "" {
 		got, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 		if !ok || subtle.ConstantTimeCompare([]byte(got), []byte(cfg.token)) != 1 {
 			w.Header().Set("WWW-Authenticate", `Bearer realm="tsbox"`)
-			reply(http.StatusUnauthorized, "missing or wrong token")
-			return
+			return reply(http.StatusUnauthorized, "missing or wrong token")
 		}
 	}
 	nHeaders := 0
@@ -231,22 +265,18 @@ func (e *Engine) serveRequest(w http.ResponseWriter, r *http.Request, port sdk.P
 		nHeaders += len(v)
 	}
 	if nHeaders > serveMaxHeaders {
-		reply(http.StatusRequestHeaderFieldsTooLarge, fmt.Sprintf("more than %d headers", serveMaxHeaders))
-		return
+		return reply(http.StatusRequestHeaderFieldsTooLarge, fmt.Sprintf("more than %d headers", serveMaxHeaders))
 	}
 	if r.ContentLength > cfg.maxBody {
-		reply(http.StatusRequestEntityTooLarge, "body larger than "+manifest.FormatBytes(cfg.maxBody))
-		return
+		return reply(http.StatusRequestEntityTooLarge, "body larger than "+manifest.FormatBytes(cfg.maxBody))
 	}
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, cfg.maxBody))
 	if err != nil {
 		var mbe *http.MaxBytesError
 		if errors.As(err, &mbe) {
-			reply(http.StatusRequestEntityTooLarge, "body larger than "+manifest.FormatBytes(cfg.maxBody))
-		} else {
-			reply(http.StatusBadRequest, "reading the body failed")
+			return reply(http.StatusRequestEntityTooLarge, "body larger than "+manifest.FormatBytes(cfg.maxBody))
 		}
-		return
+		return reply(http.StatusBadRequest, "reading the body failed")
 	}
 
 	// Rate and concurrency of the box, then the request ID.
@@ -258,22 +288,22 @@ func (e *Engine) serveRequest(w http.ResponseWriter, r *http.Request, port sdk.P
 	}
 	lim := st.limits[box]
 	if lim == nil {
-		lim = &serveLimit{}
+		lim = &serveLimit{next: map[string]int{}}
 		st.limits[box] = lim
 	}
 	if !lim.bucket.take(cfg.rate, cfg.burst) {
 		st.mu.Unlock()
-		reply(http.StatusTooManyRequests, "rate limit of the box")
-		return
+		return reply(http.StatusTooManyRequests, "rate limit of the box")
 	}
 	if lim.inflight >= cfg.concurrency {
 		st.mu.Unlock()
-		reply(http.StatusServiceUnavailable, "too many requests of the box in progress")
-		return
+		return reply(http.StatusServiceUnavailable, "too many requests of the box in progress")
 	}
 	lim.inflight++
 	st.seq++
 	id := st.seq
+	rr := lim.next[endpoint]
+	lim.next[endpoint]++
 	ch := make(chan serveResponse, 1)
 	pend := &servePending{box: box, ch: ch}
 	st.pending[id] = pend
@@ -285,11 +315,17 @@ func (e *Engine) serveRequest(w http.ResponseWriter, r *http.Request, port sdk.P
 		st.mu.Unlock()
 	}()
 
+	// The gateway is the only way in, so its view of the client is the truth; whatever the client sent as
+	// X-Forwarded-* is dropped.
 	remote := r.RemoteAddr
 	if h, _, err := net.SplitHostPort(remote); err == nil {
 		remote = h
 	}
-	headers := make([][2]string, 0, nHeaders+3)
+	scheme := "http"
+	if r.TLS != nil {
+		scheme = "https"
+	}
+	headers := make([][2]string, 0, nHeaders+4)
 	for k, vs := range r.Header {
 		ck := http.CanonicalHeaderKey(k)
 		if hopHeaders[ck] || strings.HasPrefix(ck, "X-Forwarded-") || ck == "Forwarded" {
@@ -299,29 +335,47 @@ func (e *Engine) serveRequest(w http.ResponseWriter, r *http.Request, port sdk.P
 			headers = append(headers, [2]string{ck, v})
 		}
 	}
-	scheme := "http"
-	if r.TLS != nil {
-		scheme = "https"
-	}
 	headers = append(headers, [2]string{"X-Forwarded-For", remote}, [2]string{"X-Forwarded-Proto", scheme},
-		[2]string{"X-Forwarded-Host", r.Host})
+		[2]string{"X-Forwarded-Host", r.Host}, [2]string{"X-Forwarded-Prefix", prefix})
+	uri := path
+	if r.URL.RawQuery != "" {
+		uri += "?" + r.URL.RawQuery
+	}
 	payload, _ := json.Marshal(struct {
-		ID      uint64      `json:"id"`
-		Method  string      `json:"method"`
-		URL     string      `json:"url"`
-		Headers [][2]string `json:"headers"`
-		Body    string      `json:"body,omitempty"`
-		Remote  string      `json:"remote"`
-	}{id, r.Method, scheme + "://" + r.Host + r.URL.RequestURI(), headers, base64.StdEncoding.EncodeToString(body), remote})
+		ID       uint64      `json:"id"`
+		Endpoint string      `json:"endpoint"`
+		Method   string      `json:"method"`
+		URL      string      `json:"url"`
+		Headers  [][2]string `json:"headers"`
+		Body     string      `json:"body,omitempty"`
+		Remote   string      `json:"remote"`
+	}{id, endpoint, r.Method, scheme + "://" + r.Host + uri, headers, base64.StdEncoding.EncodeToString(body), remote})
 
-	d, err := e.emitServe(port, pend, payload)
-	switch {
-	case errors.Is(err, sdk.ErrNoScript):
-		reply(http.StatusServiceUnavailable, "the box does not serve right now (not running or no serve() call)")
-		return
-	case err != nil:
-		reply(http.StatusServiceUnavailable, "the box is busy (event queue full)")
-		return
+	// One script that serves the endpoint (in turn); it is recorded before the event goes out, so even an
+	// immediate answer finds it.
+	b.mu.Lock()
+	var cands []*script
+	if b.state == BoxRunning {
+		for _, name := range b.order {
+			s := b.scripts[name]
+			if s.run != nil && s.run.subs[serveSDK+":request"] && s.run.endpoints[endpoint] && (s.state == ScriptRunning || s.state == ScriptReady) {
+				cands = append(cands, s)
+			}
+		}
+	}
+	if len(cands) == 0 {
+		b.mu.Unlock()
+		return reply(http.StatusServiceUnavailable, "the box does not serve this endpoint right now")
+	}
+	s := cands[rr%len(cands)]
+	runDone := s.run.ctx.Done()
+	st.mu.Lock()
+	pend.script = s.spec.Name
+	st.mu.Unlock()
+	sent := b.sendEventLocked(&proto.Frame{T: proto.TEvent, SIDs: []string{s.spec.Name}, SDK: serveSDK, Name: "request", P: payload})
+	b.mu.Unlock()
+	if !sent {
+		return reply(http.StatusServiceUnavailable, "the box is busy (event queue full)")
 	}
 
 	timer := time.NewTimer(cfg.timeout)
@@ -330,47 +384,31 @@ func (e *Engine) serveRequest(w http.ResponseWriter, r *http.Request, port sdk.P
 	select {
 	case res = <-ch:
 	case <-timer.C:
-		reply(http.StatusGatewayTimeout, "the script did not answer within "+shortDuration(cfg.timeout))
-		return
-	case <-d.Done:
-		reply(http.StatusBadGateway, "the script ended before it answered")
-		return
+		return reply(http.StatusGatewayTimeout, "the script did not answer within "+shortDuration(cfg.timeout))
+	case <-runDone:
+		return reply(http.StatusBadGateway, "the script ended before it answered")
 	case <-r.Context().Done():
-		e.serve.count(box, 499) // client went away
-		return
+		return 499 // the client went away
 	}
 
+	// All boxes share the gateway's origin: no cookies, no scripts for the others; redirects keep the prefix.
 	h := w.Header()
 	for _, kv := range res.Headers {
 		ck := http.CanonicalHeaderKey(kv[0])
-		if hopHeaders[ck] || ck == "" {
+		if hopHeaders[ck] || ck == "" || ck == "Set-Cookie" {
 			continue
 		}
-		h.Add(ck, kv[1])
+		v := kv[1]
+		if ck == "Location" && strings.HasPrefix(v, "/") && !strings.HasPrefix(v, "//") {
+			v = strings.TrimSuffix(prefix, "/") + v
+		}
+		h.Add(ck, v)
 	}
 	h.Set("X-Content-Type-Options", "nosniff")
-	e.serve.count(box, res.Status)
+	h.Set("Content-Security-Policy", "sandbox")
 	w.WriteHeader(res.Status)
 	if r.Method != http.MethodHead {
 		_, _ = w.Write(res.Body)
 	}
-}
-
-// emitServe delivers the request event and records which script may answer it. The script is recorded
-// before the frame is queued, so even an immediate answer finds it.
-func (e *Engine) emitServe(port sdk.Port, pend *servePending, payload []byte) (sdk.Delivery, error) {
-	if bp, ok := port.(*boxPort); ok {
-		return bp.emitWith("request", payload, func(script string) {
-			e.serve.mu.Lock()
-			pend.script = script
-			e.serve.mu.Unlock()
-		})
-	}
-	d, err := port.Emit("request", payload)
-	if err == nil {
-		e.serve.mu.Lock()
-		pend.script = d.Script
-		e.serve.mu.Unlock()
-	}
-	return d, err
+	return res.Status
 }

@@ -28,24 +28,6 @@ func (e *Engine) Update(ctx context.Context, spec BoxSpec, grace time.Duration) 
 	if err := e.checkQuota(spec, false); err != nil {
 		return nil, err
 	}
-	// An auto port keeps the port the box has (same position, same SDK).
-	spec.Ports = append([]PortSpec(nil), spec.Ports...)
-	for i := range spec.Ports {
-		if p := &spec.Ports[i]; p.Host == 0 && i < len(old.spec.Ports) && old.spec.Ports[i].SDK == p.SDK {
-			p.Host = old.spec.Ports[i].Host
-		}
-	}
-	// The ports before the old box stops (another box may have taken one).
-	check, _, active, _, err := e.prepareSpec(spec)
-	if err != nil {
-		return nil, err
-	}
-	e.mu.Lock()
-	err = e.checkPortsLocked(&check, active)
-	e.mu.Unlock()
-	if err != nil {
-		return nil, err
-	}
 	wasRunning := !old.terminal()
 	// The resources too, before the old box stops: otherwise Start below fails on the quota and the old
 	// box only comes back through the rollback (a restart). The box itself is not counted (same name).
