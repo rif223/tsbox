@@ -9,7 +9,9 @@ Run TypeScript (Deno) in isolation – like Docker, but for scripts.
 - Inside it one Deno process per **script**, with its own UID and its own limits.
 - The only channel is stdin/stdout (no network, no writable host path).
 
-> Docs: [architecture](docs/ARCHITECTURE.md), [notes](docs/NOTES.md) (measurements, design decisions, limits),
+> **Documentation: https://rif223.github.io/tsbox/**
+>
+> Background: [architecture](docs/ARCHITECTURE.md), [notes](docs/NOTES.md) (measurements, design decisions, limits),
 > [gVisor spike](docs/gvisor-spike.md), [Firecracker compared with gVisor](docs/firecracker-test.md).
 
 ## Install

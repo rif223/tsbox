@@ -1,0 +1,46 @@
+# State and files
+
+## Where the state lives
+
+| | Default |
+|---|---|
+| `TSBOX_STATE` set | that directory |
+| Linux, root (system daemon) | `/var/lib/tsbox` |
+| Linux, user | `$XDG_STATE_HOME/tsbox`, else `~/.local/state/tsbox` |
+| macOS | `~/Library/Application Support/tsbox` |
+| Windows | `%LOCALAPPDATA%\tsbox` |
+
+## Layout
+
+```
+<state>/
+  boxes/<name>/
+    tsboxd.json          specification (absolute paths, file:/env: references), desired state, last status
+    logs/<script>.log    JSON lines; .log.1 after rotation at 10 MiB
+  artifacts/sha256/<hash>.js   content-addressed build output
+  kv/<storage>/v2/<script>.json|.log   @tsbox/kv data
+  baseline-rss.json      measured RSS of an empty Deno per rootfs (gVisor RSS limit)
+  run/tsboxd.sock        user socket (Linux/macOS)
+  tsboxd.log             output of an autostarted daemon
+  …                      build cache, installed SDKs (lock.json), driver files
+```
+
+## What is never written
+
+- Values of `env:` secrets – tsboxd keeps them in memory only.
+- Contents of `file:` secrets – read when needed.
+
+## Cleanup
+
+- Artifacts, build cache entries and work directories unused for **7 days** are removed (checked at most once per
+  hour). Boxes keep their own artifact copies, so a removed entry only costs a rebuild.
+- `tsbox rm` deletes the box directory (including logs). kv data stays – it belongs to the storage area; delete
+  `<state>/kv/<storage>/` by hand if you no longer need it.
+
+## Backups
+
+Back up `<state>/boxes/` (specifications) and `<state>/kv/` (data). Artifacts and caches can be rebuilt.
+
+## Moving the state
+
+Stop tsboxd, move the directory, set `TSBOX_STATE` (for the systemd unit: in a drop-in) and start tsboxd again.

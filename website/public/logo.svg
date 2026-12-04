@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#2f6fde"/>
+      <stop offset="1" stop-color="#13b5a6"/>
+    </linearGradient>
+  </defs>
+  <!-- isometric box -->
+  <path d="M32 4 58 18v28L32 60 6 46V18L32 4Z" fill="url(#g)"/>
+  <path d="M32 4 58 18 32 32 6 18 32 4Z" fill="#fff" fill-opacity=".28"/>
+  <path d="M32 32v28L6 46V18l26 14Z" fill="#000" fill-opacity=".12"/>
+  <text x="44" y="47" text-anchor="middle" font-family="ui-sans-serif,system-ui,Segoe UI,Helvetica,Arial,sans-serif" font-size="15" font-weight="800" fill="#fff">TS</text>
+</svg>
