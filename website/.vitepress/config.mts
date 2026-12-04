@@ -17,7 +17,11 @@ export default defineConfig({
     ["meta", { name: "theme-color", content: "#2f6fde" }],
     ["meta", { property: "og:type", content: "website" }],
     ["meta", { property: "og:title", content: "tsbox – run TypeScript in isolation" }],
-    ["meta", { property: "og:description", content: "Like Docker, but for scripts: gVisor or Firecracker sandboxes, hard limits and capability-based SDKs for Deno." }],
+    ["meta", {
+      property: "og:description",
+      content:
+        "Like Docker, but for scripts: gVisor or Firecracker sandboxes, hard limits and capability-based SDKs for Deno.",
+    }],
   ],
 
   markdown: {
