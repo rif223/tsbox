@@ -26,3 +26,21 @@ func TestGatewayLocation(t *testing.T) {
 		}
 	}
 }
+
+func TestForwardHeader(t *testing.T) {
+	for _, c := range []struct {
+		header, token string
+		want          bool
+	}{
+		{"Cookie", "", false},
+		{"Cookie", "s3cret", false},
+		{"Authorization", "s3cret", false}, // carried the gateway token
+		{"Authorization", "", true},        // no gateway token: the box's own authentication
+		{"Accept", "s3cret", true},
+		{"X-In", "", true},
+	} {
+		if got := forwardHeader(c.header, c.token); got != c.want {
+			t.Errorf("forwardHeader(%q, token=%q) = %v, want %v", c.header, c.token, got, c.want)
+		}
+	}
+}

@@ -111,8 +111,8 @@ func WithFirecracker(path string) Option { return func(c *config) { c.firecracke
 func WithFirecrackerKernel(path string) Option { return func(c *config) { c.fcKernel = path } }
 
 // WithFirecrackerJailer runs every VMM under Firecracker's jailer (chroot, own UID/GID per VM, own mount
-// namespace). path is the jailer binary; "" = without jailer (default: TSBOX_FC_JAILER; "1" means jailer from
-// PATH).
+// namespace). path is the jailer binary, "1" means jailer from PATH, "0" runs the VMMs without jailer (as
+// root). Default: TSBOX_FC_JAILER, else the jailer from PATH if it is installed.
 func WithFirecrackerJailer(path string) Option { return func(c *config) { c.fcJailer = path } }
 
 // DefaultFirecrackerKernel is where "tsbox setup --firecracker" puts the guest kernel.
@@ -254,8 +254,17 @@ func New(ctx context.Context, opts ...Option) (*Engine, error) {
 	if cfg.fcJailer == "" {
 		cfg.fcJailer = os.Getenv("TSBOX_FC_JAILER")
 	}
-	if cfg.fcJailer == "1" {
+	switch cfg.fcJailer {
+	case "1":
 		cfg.fcJailer = "jailer"
+	case "0":
+		cfg.fcJailer = "" // explicitly without jailer
+	case "":
+		// Default: the jailer when it is installed ("tsbox setup --firecracker" installs it). Without it a VMM
+		// escape lands as root on the host.
+		if _, err := exec.LookPath("jailer"); err == nil {
+			cfg.fcJailer = "jailer"
+		}
 	}
 	if !cfg.oomAdjSet {
 		cfg.oomAdj = DefaultOOMScoreAdj

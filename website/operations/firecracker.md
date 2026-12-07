@@ -51,11 +51,13 @@ tsboxd ──vsock──▶ tsbox (__fcinit, PID 1) ── cgroup with the box l
 ## Jailer
 
 With the jailer, every VMM process additionally runs in a chroot with its own UID/GID (from 63000) and its own
-mount namespace:
+mount namespace. tsbox uses it by default when `jailer` is on the `PATH` (`tsbox setup --firecracker` installs
+it); without it, every VMM runs as root on the host and `tsbox doctor` warns:
 
 ```bash
-TSBOX_FC_JAILER=1 tsbox daemon --system        # jailer from PATH
-tsbox daemon --system --fc-jailer /usr/local/bin/jailer
+tsbox daemon --system                                    # jailer from PATH, if installed
+tsbox daemon --system --fc-jailer /usr/local/bin/jailer  # a specific jailer
+TSBOX_FC_JAILER=0 tsbox daemon --system                  # without jailer (not recommended)
 ```
 
 ## When to choose it

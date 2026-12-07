@@ -18,6 +18,8 @@ serve(async (req, info) => {
         remote: info.remoteAddr,
         fwdFor: req.headers.get("x-forwarded-for"),
         fwdHost: req.headers.get("x-forwarded-host"),
+        authorization: req.headers.get("authorization"),
+        cookie: req.headers.get("cookie"),
         prefix: info.prefix,
         endpoint: info.endpoint,
       });

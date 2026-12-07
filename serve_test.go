@@ -193,10 +193,14 @@ func TestServeTokenAndRoundRobin(t *testing.T) {
 	}
 	seen := map[string]int{}
 	for i := 0; i < 4; i++ {
-		r := do(t, "GET", url, "", map[string]string{"Authorization": "Bearer s3cret"})
+		r := do(t, "GET", url, "", map[string]string{"Authorization": "Bearer s3cret", "Cookie": "session=abc"})
 		var info map[string]any
 		if r.code != 200 || json.Unmarshal([]byte(r.body), &info) != nil {
 			t.Fatalf("with token: %d %q", r.code, r.body)
+		}
+		// The box must learn neither the gateway token nor the browser's cookies.
+		if info["authorization"] != nil || info["cookie"] != nil {
+			t.Fatalf("forwarded to the box: authorization=%v cookie=%v", info["authorization"], info["cookie"])
 		}
 		seen[info["script"].(string)]++
 	}

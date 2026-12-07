@@ -40,6 +40,20 @@ const (
 // endpointName is the name of an endpoint other than the default one: a single path segment.
 var endpointName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
 
+// forwardHeader reports whether a request header (canonical name) may reach the box. Cookie never does:
+// cookies are not bound to a port, so the browser also sends those of other applications on the gateway's
+// host name, and all boxes share the gateway's origin anyway (responses lose Set-Cookie). Authorization does
+// not when the gateway checked a token with it: the box must not learn the token.
+func forwardHeader(ck, token string) bool {
+	switch ck {
+	case "Cookie":
+		return false
+	case "Authorization":
+		return token == ""
+	}
+	return true
+}
+
 // gatewayLocation translates a Location header of a box: absolute paths keep the box prefix, relative ones
 // stay, absolute URLs only to the gateway's own host. Every other target is dropped (ok false): otherwise
 // any exposed box could use the gateway as an open redirector. Browsers read a backslash like a slash
@@ -354,7 +368,7 @@ func (e *Engine) serveRequest(w http.ResponseWriter, r *http.Request, b *Box, en
 	headers := make([][2]string, 0, nHeaders+4)
 	for k, vs := range r.Header {
 		ck := http.CanonicalHeaderKey(k)
-		if hopHeaders[ck] || strings.HasPrefix(ck, "X-Forwarded-") || ck == "Forwarded" {
+		if hopHeaders[ck] || strings.HasPrefix(ck, "X-Forwarded-") || ck == "Forwarded" || !forwardHeader(ck, cfg.token) {
 			continue
 		}
 		for _, v := range vs {

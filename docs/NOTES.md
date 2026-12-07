@@ -141,7 +141,7 @@ Interpretation:
   arrive at the host; the guest waits for the host before it ends the VM, so that no data is lost.
 - The box limits are a cgroup in the guest (the guest kernel ends the largest script on OOM); the host cgroup of
   the VM enforces the CPU limit (start boost via `cpu.max`). VM RAM = box memory + 64 MiB.
-- The jailer is opt-in (`TSBOX_FC_JAILER=1`): chroot, own UID/GID per VMM (from 63000), own mount namespace;
+- The jailer is on when it is installed (`TSBOX_FC_JAILER=0` turns it off): chroot, own UID/GID per VMM (from 63000), own mount namespace;
   without `--new-pid-ns` (the jailer would fork and tsbox could not wait for the VMM).
 
 **CLI**

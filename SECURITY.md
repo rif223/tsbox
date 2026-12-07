@@ -22,7 +22,8 @@ There is no default driver: every box names its own (`tsbox run --driver`, `BoxS
 falls back to `dev` silently. On top of every driver: Deno runs without `--allow-*`, scripts reach the outside only through SDKs with explicit
 grants (`--grant`), secrets exist only on the host (`file:`/`env:`), artifacts are checked by hash before every
 start, and every box and script has hard limits (memory, CPU, processes, threads, heap, run time, watchdog).
-`TSBOX_REQUIRE_ISOLATION=1` makes tsbox refuse the dev driver. The design and the invariants are described in
+`TSBOX_REQUIRE_ISOLATION=1` makes tsbox refuse the dev driver; the system daemon refuses it by default
+(`--allow-dev-driver` turns that off). The design and the invariants are described in
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (§7, security model).
 
 ## Known limits

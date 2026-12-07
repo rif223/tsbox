@@ -11,9 +11,10 @@ For machines that run code you do not trust.
 
 ## Daemon
 
-- Run the **system daemon** (`sudo tsbox setup`) and set **`TSBOX_REQUIRE_ISOLATION=1`** so the dev driver is
-  refused.
-- Use `gvisor` – or `firecracker` (with `TSBOX_FC_JAILER=1`) when boxes belong to mutually distrusting parties.
+- Run the **system daemon** (`sudo tsbox setup`): it refuses the dev driver (never pass `--allow-dev-driver` on
+  machines that run untrusted code).
+- Use `gvisor` – or `firecracker` (with the jailer installed, which tsbox then uses) when boxes belong to
+  mutually distrusting parties.
 - Keep the group **`tsbox` small** – membership equals root.
 - Never expose the API socket; put your own **authenticated API** in front for other users.
 - Bind `--metrics-addr` to loopback or a monitoring network.

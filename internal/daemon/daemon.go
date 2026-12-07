@@ -26,15 +26,19 @@ import (
 // Config controls the daemon.
 type Config struct {
 	// Gateway serves the gateway (/<box>/ → exposed box) on this TCP address; "" = off.
-	Gateway     string
-	StateDir    string
-	Socket      string        // path of the socket
-	System      bool          // system daemon: socket 0660 for the group Group, no idle exit
-	Group       string        // group of the system socket (default "tsbox"; if it is missing: root only)
-	Idle        time.Duration // exit after this much idle time (0 = never)
-	Autostarted bool          // started by the CLI (may be replaced when the binary changes)
-	Engine      []tsbox.Option
-	Logger      *slog.Logger
+	Gateway  string
+	StateDir string
+	Socket   string // path of the socket
+	System   bool   // system daemon: socket 0660 for the group Group, no idle exit
+	// AllowDevDriver lets a system daemon start boxes with the dev driver. Off by default: under the system
+	// daemon the dev driver would run every script as root on the host, with Deno's permissions as the only
+	// boundary.
+	AllowDevDriver bool
+	Group          string        // group of the system socket (default "tsbox"; if it is missing: root only)
+	Idle           time.Duration // exit after this much idle time (0 = never)
+	Autostarted    bool          // started by the CLI (may be replaced when the binary changes)
+	Engine         []tsbox.Option
+	Logger         *slog.Logger
 	// MetricsAddr additionally serves GET /metrics (Prometheus) on this TCP address ("" = only
 	// GET /v1/metrics on the socket).
 	MetricsAddr string
@@ -116,6 +120,11 @@ func Run(ctx context.Context, cfg Config) error {
 	d := &Daemon{cfg: cfg, log: cfg.Logger, recs: map[string]*record{}, evSubs: map[chan tsbox.Event]struct{}{},
 		stop: make(chan struct{}), build: BuildID()}
 	opts := append([]tsbox.Option{tsbox.WithStateDir(cfg.StateDir), tsbox.WithEvents(d.onEvent), tsbox.WithLogger(cfg.Logger)}, cfg.Engine...)
+	if requireIsolation(cfg) {
+		opts = append(opts, tsbox.WithRequireIsolation())
+	} else if cfg.System {
+		cfg.Logger.Warn("the dev driver is allowed: its boxes run as root on the host WITHOUT isolation")
+	}
 	e, err := tsbox.New(ctx, opts...)
 	if err != nil {
 		return err
@@ -224,6 +233,9 @@ loop:
 	d.mu.Unlock()
 	return err
 }
+
+// requireIsolation: a system daemon refuses the dev driver unless AllowDevDriver is set.
+func requireIsolation(cfg Config) bool { return cfg.System && !cfg.AllowDevDriver }
 
 // Shutdown ends Run.
 func (d *Daemon) Shutdown() { d.stopOnce.Do(func() { close(d.stop) }) }

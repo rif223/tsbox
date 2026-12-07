@@ -49,7 +49,7 @@ Why tsbox works the way it does. The full, continuously updated notes are in
 
 - **tsbox as PID 1 in the guest**, talking to the host only over vsock. Every guest connection first sends a
   greeting, because a connect that timed out in the guest may still arrive at the host.
-- **Jailer opt-in**, without `--new-pid-ns` (the jailer would fork and tsbox could not wait for the VMM).
+- **Jailer by default when installed** (`TSBOX_FC_JAILER=0` turns it off), without `--new-pid-ns` (the jailer would fork and tsbox could not wait for the VMM).
 
 ## CLI
 

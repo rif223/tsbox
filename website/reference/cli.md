@@ -236,7 +236,8 @@ tsbox daemon stop [-f]     # end the user daemon (-f: also with running boxes)
 | `--profiles` | `TSBOX_PROFILES` or `/var/lib/tsbox/profiles` | directory of named profiles |
 | `--platform` | `TSBOX_PLATFORM` | gVisor platform: `systrap` \| `kvm` |
 | `--fc-kernel` | `TSBOX_FC_KERNEL` | guest kernel of the firecracker driver |
-| `--fc-jailer` | `TSBOX_FC_JAILER` | run every VMM under the jailer (path, or `1`) |
+| `--fc-jailer` | `TSBOX_FC_JAILER`, else `jailer` from `PATH` if present | the jailer every VMM runs under (path, `1` = from `PATH`, `0` = without jailer) |
+| `--allow-dev-driver` | off | system daemon: allow the dev driver (its boxes run as root without isolation) |
 | `--oom-score-adj` | `500` | `oom_score_adj` of box processes (Linux; 0 = unchanged) |
 
 ## doctor

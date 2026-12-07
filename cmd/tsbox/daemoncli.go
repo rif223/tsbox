@@ -37,9 +37,10 @@ func daemonCmd(args []string) int {
 	system := fs.Bool("system", false, "system daemon (Linux, root): socket "+client.SystemSocket+" for the group --group")
 	socket := fs.String("socket", "", "path of the socket (default: system or user socket)")
 	group := fs.String("group", "tsbox", "group with access to the system socket (corresponds to the docker group)")
+	allowDev := fs.Bool("allow-dev-driver", false, "system daemon: allow the dev driver (its boxes run as root WITHOUT isolation)")
 	idle := fs.Duration("idle", 0, "exit after this much idle time (0 = never)")
 	auto := fs.Bool("autostarted", false, "started by the CLI (internal)")
-	fcJailer := fs.String("fc-jailer", "", "firecracker: run every VMM under the jailer (path, or 1 = jailer from PATH; default: TSBOX_FC_JAILER)")
+	fcJailer := fs.String("fc-jailer", "", "firecracker: the jailer every VMM runs under (path, 1 = jailer from PATH, 0 = without jailer; default: TSBOX_FC_JAILER, else jailer from PATH if present)")
 	fcKernel := fs.String("fc-kernel", "", "guest kernel of the firecracker driver (default: TSBOX_FC_KERNEL or "+tsbox.DefaultFirecrackerKernel+")")
 	rootfs := fs.String("rootfs", "", "rootfs for gVisor (profile default; default: TSBOX_ROOTFS)")
 	profiles := fs.String("profiles", "", "directory of named profiles (default: TSBOX_PROFILES or /var/lib/tsbox/profiles)")
@@ -71,7 +72,7 @@ func daemonCmd(args []string) int {
 		fmt.Fprintln(os.Stderr, "tsbox daemon: --system needs root")
 		return 2
 	}
-	cfg := daemon.Config{StateDir: tsbox.DefaultStateDir(), Socket: *socket, System: *system, Group: *group,
+	cfg := daemon.Config{StateDir: tsbox.DefaultStateDir(), Socket: *socket, System: *system, AllowDevDriver: *allowDev, Group: *group,
 		Idle: *idle, Autostarted: *auto,
 		Logger: slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))}
 	if cfg.Socket == "" {

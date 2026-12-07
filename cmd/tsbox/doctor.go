@@ -212,9 +212,20 @@ func doctorFirecracker(c *checker, root bool, rfs, state string) bool {
 			return false
 		}
 	}
+	// Same resolution as the engine: TSBOX_FC_JAILER, else the jailer from PATH if present; "0" = off.
 	jailer := os.Getenv("TSBOX_FC_JAILER")
-	if jailer == "1" {
+	switch jailer {
+	case "1":
 		jailer = "jailer"
+	case "0":
+		jailer = ""
+		c.warn("fc jailer", "off (TSBOX_FC_JAILER=0): every VMM runs as root on the host")
+	case "":
+		if _, err := exec.LookPath("jailer"); err == nil {
+			jailer = "jailer"
+		} else {
+			c.warn("fc jailer", "not installed: every VMM runs as root on the host (tsbox setup --firecracker installs it)")
+		}
 	}
 	if jailer != "" {
 		if jp, err := exec.LookPath(jailer); err != nil {
@@ -222,10 +233,6 @@ func doctorFirecracker(c *checker, root bool, rfs, state string) bool {
 		} else {
 			c.ok("fc jailer", "on - "+jp+" (chroot, own UID per VM)")
 		}
-	} else if jp, err := exec.LookPath("jailer"); err == nil {
-		c.ok("fc jailer", "available, off ("+jp+"; TSBOX_FC_JAILER=1 or tsbox daemon --fc-jailer 1)")
-	} else {
-		c.ok("fc jailer", "not installed (optional; tsbox setup --firecracker)")
 	}
 	if !root {
 		return false

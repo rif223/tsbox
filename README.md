@@ -69,10 +69,11 @@ go build -o tsbox ./cmd/tsbox          # on Linux for gVisor/Firecracker: CGO_EN
 - **Linux with KVM, opt-in:** driver `firecracker` (per box with `run --driver firecracker` or `"driver"` in
   `tsbox.json`): every box runs in its own microVM. Needs root, `/dev/kvm`, the `firecracker` binary, a guest
   kernel (`TSBOX_FC_KERNEL`, default `/var/lib/tsbox/firecracker/vmlinux`), `e2fsprogs` and the same rootfs as
-  gVisor. `sudo tsbox setup --firecracker` installs binary, jailer and kernel. With `TSBOX_FC_JAILER=1` every
-  VMM additionally runs under Firecracker's jailer (chroot, own UID per VM). `auto` never chooses it.
+  gVisor. `sudo tsbox setup --firecracker` installs binary, jailer and kernel. When the jailer is installed, every
+  VMM runs under it (chroot, own UID per VM); `TSBOX_FC_JAILER=0` turns that off. `auto` never chooses it.
 - **Otherwise** (Windows, macOS, Linux without gVisor): driver `dev` with the warning "NO isolation".
-- With `TSBOX_REQUIRE_ISOLATION=1` tsbox refuses the dev driver.
+- With `TSBOX_REQUIRE_ISOLATION=1` tsbox refuses the dev driver. The system daemon (`tsbox daemon --system`)
+  always refuses it unless it runs with `--allow-dev-driver`.
 
 ## Managing boxes (tsboxd)
 

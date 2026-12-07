@@ -12,3 +12,18 @@ func TestLoopbackAddr(t *testing.T) {
 		}
 	}
 }
+
+func TestRequireIsolation(t *testing.T) {
+	for _, c := range []struct {
+		cfg  Config
+		want bool
+	}{
+		{Config{}, false},                                   // user daemon: the dev driver runs as the user
+		{Config{System: true}, true},                        // system daemon (root): no dev driver
+		{Config{System: true, AllowDevDriver: true}, false}, // explicit opt-in
+	} {
+		if got := requireIsolation(c.cfg); got != c.want {
+			t.Errorf("requireIsolation(System=%v, AllowDevDriver=%v) = %v, want %v", c.cfg.System, c.cfg.AllowDevDriver, got, c.want)
+		}
+	}
+}

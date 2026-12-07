@@ -9,7 +9,7 @@
 | `TSBOX_NO_AUTOSTART` | | `1`: the CLI never starts tsboxd on demand |
 | `TSBOX_IDLE` | `5m` | idle time after which an autostarted daemon exits |
 | `TSBOX_DENO` | `deno` in `PATH` | Deno binary |
-| `TSBOX_REQUIRE_ISOLATION` | | `1`: refuse the dev driver |
+| `TSBOX_REQUIRE_ISOLATION` | on for the system daemon | `1`: refuse the dev driver |
 
 ## Daemon features
 
@@ -36,7 +36,7 @@
 |---|---|---|
 | `TSBOX_FIRECRACKER` | `firecracker` in `PATH` | Firecracker binary |
 | `TSBOX_FC_KERNEL` | `/var/lib/tsbox/firecracker/vmlinux` | guest kernel |
-| `TSBOX_FC_JAILER` | | `1` (jailer from `PATH`) or a path: run every VMM under the jailer |
+| `TSBOX_FC_JAILER` | `jailer` from `PATH` if present | `1` (jailer from `PATH`) or a path: run every VMM under the jailer; `0`: without jailer |
 
 ## Development and tests
 

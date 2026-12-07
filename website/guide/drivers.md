@@ -56,7 +56,8 @@ Opt-in, for the strongest separation between boxes: every box runs in its own
 - read-only rootfs image (built from the profile's rootfs plus the tsbox binary, content-addressed)
 - `/proc` with `hidepid=2`, minimal `/dev`, hardening sysctls (no user namespaces, no unprivileged BPF)
 - box limits as a cgroup inside the guest; the host cgroup of the VM enforces CPU; VM RAM = box memory + 64 MiB
-- optional [jailer](/operations/firecracker#jailer) (`TSBOX_FC_JAILER=1`): chroot and an own UID per VMM
+- [jailer](/operations/firecracker#jailer) when it is installed (`TSBOX_FC_JAILER=0` turns it off): chroot and
+  an own UID per VMM
 
 **Requirements:** root, `/dev/kvm`, the `firecracker` binary, a guest kernel (`TSBOX_FC_KERNEL`, default
 `/var/lib/tsbox/firecracker/vmlinux`), `e2fsprogs` and the same rootfs as gVisor.
@@ -79,7 +80,8 @@ tsbox prints the warning **"NO isolation"** for every dev box (even with `-q`).
 
 ::: danger Refuse the dev driver
 On machines that run untrusted code, set `TSBOX_REQUIRE_ISOLATION=1` (or `tsbox.WithRequireIsolation()` in Go).
-tsbox then refuses every box with the dev driver.
+tsbox then refuses every box with the dev driver. The system daemon does this by default; only
+`tsbox daemon --system --allow-dev-driver` allows it again.
 :::
 
 ## One daemon, all drivers

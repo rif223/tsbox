@@ -133,6 +133,14 @@ func (d *Driver) Isolated() bool { return true }
 // Jailed reports whether the VMMs run under the jailer.
 func (d *Driver) Jailed() bool { return d.cfg.Jailer != "" }
 
+// Note warns when the VMMs run without the jailer (shown by "tsbox doctor" and in the daemon log).
+func (d *Driver) Note() string {
+	if d.Jailed() {
+		return ""
+	}
+	return "WITHOUT jailer: every VMM runs as root on the host; install the jailer (tsbox setup --firecracker)"
+}
+
 // Kernel is the guest kernel in use.
 func (d *Driver) Kernel() string { return d.cfg.Kernel }
 
