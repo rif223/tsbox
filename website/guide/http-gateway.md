@@ -66,7 +66,8 @@ redirects to `/web/`.
 
 - The handler sees the path **without the prefix**; the prefix is in `X-Forwarded-Prefix` and `info.prefix`.
   Prepend it to absolute links.
-- `Location: /…` redirects keep the prefix automatically.
+- `Location: /…` redirects keep the prefix automatically. Redirects to other hosts are dropped (no open
+  redirect through the gateway); absolute URLs to the gateway's own host stay.
 - The gateway sets `X-Forwarded-For`, `-Proto`, `-Host` and `-Prefix` itself and drops client values – the client
   address cannot be faked. Hop-by-hop headers are removed.
 - Several scripts serving the same endpoint get requests in turn (round robin).

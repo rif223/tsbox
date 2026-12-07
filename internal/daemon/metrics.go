@@ -216,6 +216,20 @@ func (d *Daemon) serveMetrics(ctx context.Context, addr string) (func(), error) 
 	}, nil
 }
 
+// loopbackAddr reports whether a listen address (host:port) only accepts connections from this machine.
+// An empty host ("":8080) listens on all interfaces.
+func loopbackAddr(addr string) bool {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil || host == "" {
+		return false
+	}
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
 // serveGateway serves the gateway on its own listener (never the API's).
 func (d *Daemon) serveGateway(ctx context.Context, addr string) (func(), error) {
 	ln, err := net.Listen("tcp", addr)
@@ -227,6 +241,11 @@ func (d *Daemon) serveGateway(ctx context.Context, addr string) (func(), error) 
 		BaseContext: func(net.Listener) context.Context { return ctx }}
 	go func() { _ = srv.Serve(ln) }()
 	d.log.Info("gateway", "addr", ln.Addr().String())
+	if !loopbackAddr(addr) {
+		d.log.Warn("the gateway listens beyond this machine: exposed boxes without a serve token are reachable "+
+			"by anyone who reaches this address, over plain HTTP (put a TLS proxy in front, set a token, or use 127.0.0.1)",
+			"addr", ln.Addr().String())
+	}
 	return func() {
 		sctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		defer cancel()

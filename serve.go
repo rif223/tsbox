@@ -16,6 +16,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"regexp"
 	"sort"
 	"strings"
@@ -38,6 +39,31 @@ const (
 
 // endpointName is the name of an endpoint other than the default one: a single path segment.
 var endpointName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
+
+// gatewayLocation translates a Location header of a box: absolute paths keep the box prefix, relative ones
+// stay, absolute URLs only to the gateway's own host. Every other target is dropped (ok false): otherwise
+// any exposed box could use the gateway as an open redirector. Browsers read a backslash like a slash
+// ("\\evil.example" is protocol-relative), so it counts as one here too.
+func gatewayLocation(v, prefix, host string) (string, bool) {
+	norm := strings.ReplaceAll(v, `\`, "/")
+	if strings.ContainsAny(v, "\r\n\t") {
+		return "", false
+	}
+	if strings.HasPrefix(norm, "/") && !strings.HasPrefix(norm, "//") {
+		return strings.TrimSuffix(prefix, "/") + v, true
+	}
+	u, err := url.Parse(norm)
+	if err != nil {
+		return "", false
+	}
+	if u.Scheme == "" && u.Host == "" && !strings.HasPrefix(norm, "//") {
+		return v, true // relative to the current path: same origin
+	}
+	if (u.Scheme == "http" || u.Scheme == "https" || u.Scheme == "") && u.Host != "" && strings.EqualFold(u.Host, host) {
+		return v, true
+	}
+	return "", false
+}
 
 // hopHeaders are never forwarded in either direction (RFC 9110 §7.6.1), nor are the ones tsboxd sets itself.
 var hopHeaders = map[string]bool{
@@ -399,8 +425,11 @@ func (e *Engine) serveRequest(w http.ResponseWriter, r *http.Request, b *Box, en
 			continue
 		}
 		v := kv[1]
-		if ck == "Location" && strings.HasPrefix(v, "/") && !strings.HasPrefix(v, "//") {
-			v = strings.TrimSuffix(prefix, "/") + v
+		if ck == "Location" {
+			var ok bool
+			if v, ok = gatewayLocation(v, prefix, r.Host); !ok {
+				continue
+			}
 		}
 		h.Add(ck, v)
 	}

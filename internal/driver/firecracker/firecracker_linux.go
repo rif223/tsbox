@@ -43,6 +43,7 @@ const (
 	// vmmOverhead is the memory of the Firecracker process itself (host cgroup).
 	vmmOverhead  = 48 << 20
 	bootTimeout  = 60 * time.Second
+	maxStatsLine = 4 << 10 // longest answer of the guest on the stats channel (one JSON line)
 	dirArtifacts = "/artifacts"
 )
 
@@ -436,7 +437,7 @@ func (d *Driver) Start(ctx context.Context, spec driver.Spec) (driver.Box, error
 		<-v.done
 		return nil, err
 	}
-	b.stRd = bufio.NewReader(b.st)
+	b.stRd = bufio.NewReaderSize(b.st, maxStatsLine)
 	return b, nil
 }
 
@@ -482,7 +483,11 @@ func (b *box) Stats(ctx context.Context) (driver.Stats, error) {
 	if _, err := b.st.Write([]byte("s\n")); err != nil {
 		return driver.Stats{}, fmt.Errorf("firecracker %s: stats: %w", b.id, err)
 	}
-	line, err := b.stRd.ReadBytes('\n')
+	line, err := readStatsLine(b.stRd)
+	if errors.Is(err, errStatsTooLong) {
+		b.kill() // the guest is untrusted: a violation ends the VM
+		return driver.Stats{}, fmt.Errorf("firecracker %s: stats: %w, VM ended", b.id, err)
+	}
 	if err != nil {
 		return driver.Stats{}, fmt.Errorf("firecracker %s: stats: %w", b.id, err)
 	}
@@ -496,6 +501,18 @@ func (b *box) Stats(ctx context.Context) (driver.Stats, error) {
 		s.CPUUsage = hs.CPUUsage
 	}
 	return s, nil
+}
+
+var errStatsTooLong = fmt.Errorf("answer longer than %d bytes", maxStatsLine)
+
+// readStatsLine reads one answer of the guest. ReadSlice is bounded by the reader's buffer (maxStatsLine):
+// a guest that sends a line without end cannot grow the daemon's memory.
+func readStatsLine(r *bufio.Reader) ([]byte, error) {
+	line, err := r.ReadSlice('\n')
+	if errors.Is(err, bufio.ErrBufferFull) {
+		return nil, errStatsTooLong
+	}
+	return line, err
 }
 
 func (b *box) Close() error {
