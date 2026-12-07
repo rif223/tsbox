@@ -3,6 +3,31 @@
 All notable changes to tsbox. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions are the tags `v<version>` (see CONTRIBUTING.md, Releases).
 
+## [0.8.0] - 2026-12-08
+
+### Security
+
+- **The system daemon refuses the dev driver** ([GHSA-r9pf-mj3x-j9hm](https://github.com/rif223/tsbox/security/advisories/GHSA-r9pf-mj3x-j9hm)):
+  under `tsbox daemon --system` (root) a box with `"driver": "dev"` ran its scripts as root on the host, with
+  Deno's permissions as the only boundary. Such boxes are now refused; `--allow-dev-driver` allows them again
+  and logs a warning.
+- **Firecracker runs every VMM under the jailer by default** (same advisory): when `jailer` is on the `PATH`
+  (`tsbox setup --firecracker` installs it), tsbox uses it (chroot, own UID per VM). `TSBOX_FC_JAILER=0` /
+  `--fc-jailer 0` turns it off; without the jailer, the driver note and `tsbox doctor` warn that the VMMs run as
+  root.
+- **The gateway keeps credentials from boxes** ([GHSA-r44x-h42j-x3hv](https://github.com/rif223/tsbox/security/advisories/GHSA-r44x-h42j-x3hv)):
+  `Cookie` is never forwarded to a box, and `Authorization` is dropped when it carried the serve token.
+- **No open redirects through the gateway** (#11): `Location` headers of a box are kept only for same-origin
+  targets (paths, relative references, absolute URLs to the gateway's own host); other hosts,
+  protocol-relative and backslash variants are dropped. tsboxd warns when the gateway listens beyond loopback.
+- **Bounded stats channel** (#10): a Firecracker guest's stats answer may be at most 4 KiB; a longer line ends
+  the VM instead of growing the daemon's memory.
+
+### Changed
+
+- `TSBOX_FC_JAILER` / `--fc-jailer` accept `0` (without jailer); the default is the jailer from `PATH` if
+  present instead of none.
+
 ## [0.7.0] - 2026-11-29
 
 ### Added
