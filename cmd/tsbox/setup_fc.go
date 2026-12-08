@@ -46,9 +46,14 @@ var (
 		"x86_64":  "1ac8eec866dd5eea14efecf6323e22b23eea24054545338a5b34bc5bca6623cd",
 		"aarch64": "2a6130ff0338901ff9d7fbd73ce046c6b1c6123889dc84a34d678aa53bd0c0c2",
 	}
-	fcPinnedKernel = map[string]struct{ key, sha256 string }{ // arch → guest kernel in the CI bucket
-		"x86_64":  {"firecracker-ci/v1.15/x86_64/vmlinux-6.1.155", "e20e46d0c36c55c0d1014eb20576171b3f3d922260d9f792017aeff53af3d4f2"},
-		"aarch64": {"firecracker-ci/v1.15/aarch64/vmlinux-6.1.155", "e3544b10603acbf3db492cb52e000d22ba202cb4b63b9add027565683e11c591"},
+	// arch → guest kernel (URL; its configuration is at URL + ".config"). x86_64: tsbox's own reproducible
+	// build (scripts/build-kernel.sh, release guest-kernel-<version> with a build provenance attestation).
+	// aarch64: still the kernel of Firecracker's CI bucket.
+	fcPinnedKernel = map[string]struct{ url, sha256 string }{
+		"x86_64": {"https://github.com/rif223/tsbox/releases/download/guest-kernel-6.1.155/vmlinux-6.1.155-x86_64",
+			"58927cb36e820f75679bbc0930e4e32e2626aa6493347f6f21d49018b78dc308"},
+		"aarch64": {fcBucket + "/firecracker-ci/v1.15/aarch64/vmlinux-6.1.155",
+			"e3544b10603acbf3db492cb52e000d22ba202cb4b63b9add027565683e11c591"},
 	}
 )
 
@@ -122,16 +127,17 @@ func setupFirecracker(dry bool) error {
 	if _, err := os.Stat(kernel); err == nil {
 		fmt.Println("== guest kernel present:", kernel)
 	} else {
-		key, pin := fcPinnedKernel[arch].key, fcPinnedKernel[arch].sha256
+		url, pin := fcPinnedKernel[arch].url, fcPinnedKernel[arch].sha256
 		if !pinned {
-			if key, err = ciKernel(tag, arch); err != nil {
+			key, err := ciKernel(tag, arch)
+			if err != nil {
 				return err
 			}
-			pin = ""
+			url, pin = fcBucket+"/"+key, ""
 		}
-		fmt.Printf("== download the guest kernel %s to %s (configuration checked)\n", path.Base(key), kernel)
+		fmt.Printf("== download the guest kernel %s to %s (configuration checked)\n", url, kernel)
 		if !dry {
-			if err := installKernel(key, pin, kernel); err != nil {
+			if err := installKernel(url, pin, kernel); err != nil {
 				return err
 			}
 		}
@@ -266,27 +272,28 @@ func versionLess(a, b string) bool {
 	return len(x) < len(y)
 }
 
-// installKernel downloads a guest kernel of the CI bucket. pin is its SHA-256 built into tsbox ("" = only
-// the configuration and the ELF header are checked).
-func installKernel(key, pin, dst string) error {
-	cfg, err := get(fcBucket+"/"+key+".config", 4<<20)
+// installKernel downloads the guest kernel at url (its configuration at url + ".config"). pin is its SHA-256
+// built into tsbox ("" = only the configuration and the ELF header are checked).
+func installKernel(url, pin, dst string) error {
+	name := path.Base(url)
+	cfg, err := get(url+".config", 4<<20)
 	if err != nil {
 		return err
 	}
 	for _, opt := range fcKernelOptions {
 		if !bytes.Contains(cfg, []byte("\n"+opt+"=y")) {
-			return fmt.Errorf("guest kernel %s: %s is not built in", path.Base(key), opt)
+			return fmt.Errorf("guest kernel %s: %s is not built in", name, opt)
 		}
 	}
-	img, err := get(fcBucket+"/"+key, 256<<20)
+	img, err := get(url, 256<<20)
 	if err != nil {
 		return err
 	}
 	if pin != "" && !strings.EqualFold(pin, sha256Hex(img)) {
-		return fmt.Errorf("guest kernel %s: SHA-256 does not match the pinned value", path.Base(key))
+		return fmt.Errorf("guest kernel %s: SHA-256 does not match the pinned value", name)
 	}
 	if !bytes.HasPrefix(img, []byte("\x7fELF")) {
-		return fmt.Errorf("guest kernel %s: not an ELF image", path.Base(key))
+		return fmt.Errorf("guest kernel %s: not an ELF image", name)
 	}
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		return err

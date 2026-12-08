@@ -17,7 +17,8 @@ func TestFirecrackerPins(t *testing.T) {
 			t.Errorf("%s: archive hash %q", arch, fcPinnedArchive[arch])
 		}
 		k := fcPinnedKernel[arch]
-		if !hexSHA.MatchString(k.sha256) || !strings.Contains(k.key, "/"+arch+"/vmlinux-") {
+		if !hexSHA.MatchString(k.sha256) || !strings.HasPrefix(k.url, "https://") || !strings.Contains(k.url, "vmlinux-") ||
+			!strings.Contains(k.url, arch) {
 			t.Errorf("%s: kernel %+v", arch, k)
 		}
 	}
