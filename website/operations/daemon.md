@@ -31,7 +31,10 @@ journalctl -u tsboxd -f
 ```
 
 The unit runs `tsbox daemon --system` as root with `OOMScoreAdjust=-500`. `tsbox setup` passes `TSBOX_ROOTFS`
-and `TSBOX_PROFILES` from its environment into the unit.
+and `TSBOX_PROFILES` from its environment into the unit. tsboxd itself is hardened with `NoNewPrivileges`,
+`ProtectSystem=full` (`/usr`, `/boot`, `/etc` read-only), `ProtectKernelModules`, `ProtectKernelLogs`,
+`ProtectClock`, `RestrictRealtime` and `RestrictSUIDSGID`. An existing unit is only replaced with
+`tsbox setup --force`.
 
 ### Configuration
 
@@ -47,7 +50,6 @@ Environment=TSBOX_GATEWAY=127.0.0.1:8080
 Environment=TSBOX_METRICS_ADDR=127.0.0.1:9464
 Environment=TSBOX_TENANT_LABEL=tenant
 Environment=TSBOX_TENANT_QUOTA=boxes=10,memory=2Gi,cpu=4
-Environment=TSBOX_REQUIRE_ISOLATION=1
 ```
 
 ```bash

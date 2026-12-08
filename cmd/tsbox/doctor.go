@@ -303,6 +303,18 @@ KillMode=mixed
 # When the host runs out of memory, the kernel hits boxes first (oom_score_adj 500), not tsboxd.
 OOMScoreAdjust=-500
 TimeoutStopSec=30
+# Hardening of tsboxd itself (it runs as root and reads untrusted input). Only what runsc, firecracker,
+# the jailer, mkfs.ext4 and the cgroup handling do not need: /usr, /boot and /etc read-only, no kernel
+# modules, kernel log, clock, realtime scheduling or setuid/setgid files. Not set on purpose: PrivateTmp
+# (script paths in /tmp must stay visible), ProtectHome (Deno's cache), ProtectControlGroups (box cgroups),
+# PrivateDevices (/dev/kvm), UMask (images and kernels must stay readable for jailed VMMs).
+NoNewPrivileges=yes
+ProtectSystem=full
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectClock=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
 
 [Install]
 WantedBy=multi-user.target
