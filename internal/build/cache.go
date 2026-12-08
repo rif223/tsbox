@@ -213,7 +213,7 @@ func hostGraph(ctx context.Context, o Options, src, coreDir string, roots []stri
 	defer cancel()
 	cmd := exec.CommandContext(ctx, o.Deno, "info", "--json", "--no-config", "--import-map", cfgPath, "--no-lock",
 		"--no-remote", "--no-npm", FileURL(src)) // as a URL: deno reads a Windows path C:\… as scheme "c:"
-	cmd.Env = append(os.Environ(), "NO_COLOR=1")
+	cmd.Env = denoEnv()
 	cmd.WaitDelay = 5 * time.Second
 	out, err := cmd.Output()
 	if err != nil && !errors.Is(err, exec.ErrWaitDelay) {

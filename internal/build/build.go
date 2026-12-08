@@ -189,7 +189,7 @@ func bundle(ctx context.Context, o Options, src string) (Artifact, error) {
 	out := filepath.Join(tmp, "out.js")
 	cmd := exec.CommandContext(ctx, o.Deno, "bundle", "--quiet", "--no-config", "--import-map", cfgPath, "--no-lock",
 		"--no-remote", "--no-npm", "--check", "--platform", "deno", "--sourcemap=inline", "-o", out, entry)
-	cmd.Env = append(os.Environ(), "NO_COLOR=1")
+	cmd.Env = denoEnv()
 	var diag bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &diag, &diag
 	// If a grandchild (esbuild) inherits the pipes, Wait would otherwise wait for them forever (Windows hang).
