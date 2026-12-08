@@ -137,7 +137,7 @@ func setupFirecracker(dry bool) error {
 		}
 		fmt.Printf("== download the guest kernel %s to %s (configuration checked)\n", url, kernel)
 		if !dry {
-			if err := installKernel(url, pin, kernel); err != nil {
+			if err := installKernel(url, pin, arch, kernel); err != nil {
 				return err
 			}
 		}
@@ -272,9 +272,18 @@ func versionLess(a, b string) bool {
 	return len(x) < len(y)
 }
 
+// kernelFormatOK checks the image format Firecracker boots on arch: an uncompressed ELF vmlinux on x86_64,
+// the arm64 "Image" (magic "ARM\x64" at offset 56) on aarch64.
+func kernelFormatOK(img []byte, arch string) bool {
+	if arch == "aarch64" {
+		return len(img) >= 64 && bytes.Equal(img[56:60], []byte("ARM\x64"))
+	}
+	return bytes.HasPrefix(img, []byte("\x7fELF"))
+}
+
 // installKernel downloads the guest kernel at url (its configuration at url + ".config"). pin is its SHA-256
-// built into tsbox ("" = only the configuration and the ELF header are checked).
-func installKernel(url, pin, dst string) error {
+// built into tsbox ("" = only the configuration and the image format are checked).
+func installKernel(url, pin, arch, dst string) error {
 	name := path.Base(url)
 	cfg, err := get(url+".config", 4<<20)
 	if err != nil {
@@ -292,8 +301,8 @@ func installKernel(url, pin, dst string) error {
 	if pin != "" && !strings.EqualFold(pin, sha256Hex(img)) {
 		return fmt.Errorf("guest kernel %s: SHA-256 does not match the pinned value", name)
 	}
-	if !bytes.HasPrefix(img, []byte("\x7fELF")) {
-		return fmt.Errorf("guest kernel %s: not an ELF image", name)
+	if !kernelFormatOK(img, arch) {
+		return fmt.Errorf("guest kernel %s: not a bootable %s image", name, arch)
 	}
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		return err
