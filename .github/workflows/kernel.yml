@@ -1,0 +1,53 @@
+name: kernel
+
+# Builds the Firecracker guest kernel of tsbox (scripts/build-kernel.sh) twice in separate directories and
+# fails unless both builds are bit for bit identical. With "publish", the kernel goes to the release
+# guest-kernel-<version> with a signed build provenance; "tsbox setup --firecracker" can then pin it.
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "publish as release guest-kernel-<version>"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Tools
+        run: sudo apt-get update && sudo apt-get install -y build-essential bc bison flex libelf-dev libssl-dev
+      - name: Build 1
+        run: OUT=out1 bash scripts/build-kernel.sh
+      - name: Build 2
+        run: OUT=out2 bash scripts/build-kernel.sh
+      - name: Reproducible?
+        run: |
+          diff out1/*.sha256 out2/*.sha256
+          echo "both builds are identical:"; cat out1/*.sha256
+      - uses: actions/upload-artifact@v7
+        with:
+          name: guest-kernel
+          path: out1/
+      - name: Attest build provenance
+        if: inputs.publish
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: "out1/vmlinux-*-x86_64"
+      - name: Publish
+        if: inputs.publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v=$(ls out1/vmlinux-*-x86_64 | sed 's|.*/vmlinux-||; s|-x86_64$||')
+          tag="guest-kernel-$v"
+          gh release view "$tag" >/dev/null 2>&1 && gh release delete "$tag" --yes --cleanup-tag
+          gh release create "$tag" out1/* --target "$GITHUB_SHA" --latest=false \
+            --title "Guest kernel $v (Firecracker)" \
+            --notes "Reproducible build of Linux $v with Firecracker's CI configuration (scripts/build-kernel.sh). SHA-256 in the .sha256 file; verify with: gh attestation verify vmlinux-$v-x86_64 -R ${{ github.repository }}"
