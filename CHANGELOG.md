@@ -3,6 +3,32 @@
 All notable changes to tsbox. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions are the tags `v<version>` (see CONTRIBUTING.md, Releases).
 
+## [0.8.1] - 2026-12-08
+
+### Fixed
+
+- **Firecracker with the jailer:** concurrent builds and box starts copied the guest kernel to the same
+  temporary file, so one of them failed with `rename …vmlinux.tmp …: no such file or directory`. Since 0.8.0
+  uses the jailer by default, this hit every host with the jailer installed. Each copy now has its own
+  temporary file.
+
+### Security
+
+- **Host builds get a minimal environment** (#12): `deno bundle`/`deno info` of host builds (dev driver) no
+  longer inherit the daemon's environment, only `PATH`, `HOME`, `DENO_DIR`, the cache and temporary
+  directories.
+- **Hardened systemd unit** (#8): `tsbox setup` writes `NoNewPrivileges`, `ProtectSystem=full`,
+  `ProtectKernelModules`, `ProtectKernelLogs`, `ProtectClock`, `RestrictRealtime` and `RestrictSUIDSGID`.
+  Existing units are replaced with `tsbox setup --force`.
+- **Pinned Firecracker downloads** (#9): `tsbox setup --firecracker` installs Firecracker v1.18.0 and the
+  6.1.155 guest kernel and checks both against SHA-256 values built into tsbox. `TSBOX_FC_VERSION=latest` (or a
+  tag) installs another release, checked only against its own hash file.
+
+### Documentation
+
+- The threat model names attackers and assets, the Firecracker and gateway zones and the configurations meant
+  for untrusted code (#13).
+
 ## [0.8.0] - 2026-12-08
 
 ### Security
