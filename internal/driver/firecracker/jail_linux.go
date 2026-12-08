@@ -84,10 +84,27 @@ func (d *Driver) jailKernel() (string, error) {
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		return "", err
 	}
-	if err := copyFile(d.cfg.Kernel, dst+".tmp"); err != nil {
+	// A temporary file of its own per call: builds and boxes start concurrently, and with one shared
+	// "<dst>.tmp" the second rename found the file already moved away.
+	tmp, err := os.CreateTemp(filepath.Dir(dst), filepath.Base(dst)+".*.tmp")
+	if err != nil {
 		return "", err
 	}
-	return dst, os.Rename(dst+".tmp", dst)
+	tmp.Close()
+	// CreateTemp makes the file 0600; the jailed VMM (an unprivileged UID) must read the hard link.
+	if err := os.Chmod(tmp.Name(), 0o644); err != nil {
+		os.Remove(tmp.Name())
+		return "", err
+	}
+	if err := copyFile(d.cfg.Kernel, tmp.Name()); err != nil {
+		os.Remove(tmp.Name())
+		return "", err
+	}
+	if err := os.Rename(tmp.Name(), dst); err != nil {
+		os.Remove(tmp.Name())
+		return "", err
+	}
+	return dst, nil
 }
 
 func (d *Driver) allocUID() (int, error) {
