@@ -3,6 +3,25 @@
 All notable changes to tsbox. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions are the tags `v<version>` (see CONTRIBUTING.md, Releases).
 
+## [0.8.2] - 2026-12-09
+
+### Security
+
+- **Own reproducible guest kernel** (#9): on x86_64, `tsbox setup --firecracker` installs the kernel of the
+  release `guest-kernel-6.1.155` instead of the one from Firecracker's CI bucket. It is built by
+  `scripts/build-kernel.sh` from a pinned Linux source and Firecracker's pinned CI configuration; the kernel
+  workflow builds it twice and publishes it only if both builds are identical, with a build provenance
+  attestation (`gh attestation verify vmlinux-6.1.155-x86_64 -R rif223/tsbox`). tsbox pins its SHA-256. arm64
+  keeps the pinned kernel of Firecracker's CI.
+- **Signed release attestations and SBOM** (#9): every release archive gets a build provenance attestation and
+  an SBOM attestation; the SPDX SBOM `tsbox.spdx.json` is part of the release. Verify an archive with
+  `gh attestation verify <archive> -R rif223/tsbox`.
+
+### Added
+
+- `scripts/test-systemd-unit.sh` checks the hardened systemd unit on a real host (#8): runs tsboxd under
+  systemd, starts a box with every isolating driver that is set up and checks that the dev driver is refused.
+
 ## [0.8.1] - 2026-12-08
 
 ### Fixed
