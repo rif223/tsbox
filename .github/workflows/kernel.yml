@@ -1,8 +1,10 @@
 name: kernel
 
-# Builds the Firecracker guest kernel of tsbox (scripts/build-kernel.sh) twice in separate directories and
-# fails unless both builds are bit for bit identical. With "publish", the kernel goes to the release
-# guest-kernel-<version> with a signed build provenance; "tsbox setup --firecracker" can then pin it.
+# Builds the Firecracker guest kernel of tsbox (scripts/build-kernel.sh) natively for x86_64 and aarch64, each
+# twice in separate directories, and fails unless both builds are bit for bit identical. If the release
+# guest-kernel-<version> already has a kernel for the architecture, the build must also match it. With
+# "publish", kernels the release does not have yet are added with a signed build provenance; published files
+# are never replaced, because tsbox pins their SHA-256.
 on:
   workflow_dispatch:
     inputs:
@@ -18,7 +20,11 @@ permissions:
 
 jobs:
   build:
-    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v7
       - name: Tools
@@ -31,23 +37,54 @@ jobs:
         run: |
           diff out1/*.sha256 out2/*.sha256
           echo "both builds are identical:"; cat out1/*.sha256
-      - uses: actions/upload-artifact@v7
-        with:
-          name: guest-kernel
-          path: out1/
-      - name: Attest build provenance
-        if: inputs.publish
-        uses: actions/attest-build-provenance@v4
-        with:
-          subject-path: "out1/vmlinux-*-x86_64"
-      - name: Publish
-        if: inputs.publish
+      - name: Same as the published kernel?
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          v=$(ls out1/vmlinux-*-x86_64 | sed 's|.*/vmlinux-||; s|-x86_64$||')
+          f=$(ls out1 | grep -E '^vmlinux-[0-9.]+-(x86_64|aarch64)$')
+          v=$(echo "$f" | sed -E 's/^vmlinux-([0-9.]+)-.*/\1/')
+          if gh release download "guest-kernel-$v" -p "$f" -D published 2>/dev/null; then
+            (cd out1 && sha256sum "$f") | diff - <(cd published && sha256sum "$f")
+            echo "matches the published $f"
+          else
+            echo "no published $f yet"
+          fi
+      - uses: actions/upload-artifact@v7
+        with:
+          name: guest-kernel-${{ matrix.runner }}
+          path: out1/
+
+  publish:
+    if: inputs.publish
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: guest-kernel-*
+          path: out
+          merge-multiple: true
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: "out/vmlinux-*-x86_64, out/vmlinux-*-aarch64"
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          v=$(ls out | sed -nE 's/^vmlinux-([0-9.]+)-x86_64$/\1/p')
           tag="guest-kernel-$v"
-          gh release view "$tag" >/dev/null 2>&1 && gh release delete "$tag" --yes --cleanup-tag
-          gh release create "$tag" out1/* --target "$GITHUB_SHA" --latest=false \
-            --title "Guest kernel $v (Firecracker)" \
-            --notes "Reproducible build of Linux $v with Firecracker's CI configuration (scripts/build-kernel.sh). SHA-256 in the .sha256 file; verify with: gh attestation verify vmlinux-$v-x86_64 -R ${{ github.repository }}"
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" --target "$GITHUB_SHA" --latest=false --title "Guest kernel $v (Firecracker)" \
+              --notes "Reproducible builds of Linux $v with Firecracker's CI configuration (scripts/build-kernel.sh): x86_64 vmlinux, aarch64 Image. SHA-256 in the .sha256 files; verify with: gh attestation verify <file> -R $GH_REPO"
+          fi
+          have=$(gh release view "$tag" --json assets -q '.assets[].name')
+          for f in out/*; do
+            if grep -qx "$(basename "$f")" <<<"$have"; then
+              echo "keep $(basename "$f") (already published)"
+            else
+              gh release upload "$tag" "$f"
+              echo "added $(basename "$f")"
+            fi
+          done
