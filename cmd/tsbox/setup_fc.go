@@ -35,6 +35,29 @@ const (
 var fcKernelOptions = []string{"CONFIG_VIRTIO_VSOCKETS", "CONFIG_VIRTIO_BLK", "CONFIG_EXT4_FS", "CONFIG_CGROUPS",
 	"CONFIG_MEMCG", "CONFIG_CGROUP_PIDS", "CONFIG_DEVTMPFS", "CONFIG_TMPFS", "CONFIG_SERIAL_8250_CONSOLE"}
 
+// Pinned downloads: "tsbox setup --firecracker" installs exactly this Firecracker release and guest kernel
+// and checks them against SHA-256 values built into tsbox, not against a hash file from the same server.
+// TSBOX_FC_VERSION=latest (or another tag) takes the newest release instead, checked only against the
+// release's own hash file. Update these together: version, both archive hashes, kernel keys and hashes.
+const fcPinnedVersion = "v1.18.0"
+
+var (
+	fcPinnedArchive = map[string]string{ // arch → SHA-256 of firecracker-<version>-<arch>.tgz
+		"x86_64":  "1ac8eec866dd5eea14efecf6323e22b23eea24054545338a5b34bc5bca6623cd",
+		"aarch64": "2a6130ff0338901ff9d7fbd73ce046c6b1c6123889dc84a34d678aa53bd0c0c2",
+	}
+	fcPinnedKernel = map[string]struct{ key, sha256 string }{ // arch → guest kernel in the CI bucket
+		"x86_64":  {"firecracker-ci/v1.15/x86_64/vmlinux-6.1.155", "e20e46d0c36c55c0d1014eb20576171b3f3d922260d9f792017aeff53af3d4f2"},
+		"aarch64": {"firecracker-ci/v1.15/aarch64/vmlinux-6.1.155", "e3544b10603acbf3db492cb52e000d22ba202cb4b63b9add027565683e11c591"},
+	}
+)
+
+// sha256Hex is the hex SHA-256 of b.
+func sha256Hex(b []byte) string {
+	s := sha256.Sum256(b)
+	return hex.EncodeToString(s[:])
+}
+
 var httpc = &http.Client{Timeout: 10 * time.Minute}
 
 func fcArch() (string, error) {
@@ -53,9 +76,18 @@ func setupFirecracker(dry bool) error {
 	if err != nil {
 		return err
 	}
-	tag, err := latestFirecracker()
-	if err != nil {
-		return err
+	tag, pinned := fcPinnedVersion, true
+	switch v := os.Getenv("TSBOX_FC_VERSION"); {
+	case v == "latest":
+		if tag, err = latestFirecracker(); err != nil {
+			return err
+		}
+		pinned = tag == fcPinnedVersion
+	case v != "":
+		tag, pinned = v, v == fcPinnedVersion
+	}
+	if !pinned {
+		fmt.Printf("== note: firecracker %s is not the pinned %s; its download is only checked against the release's own hash file\n", tag, fcPinnedVersion)
 	}
 	want := map[string]string{} // binary of the release → destination
 	bin := envOr("TSBOX_FIRECRACKER", "firecracker")
@@ -77,7 +109,11 @@ func setupFirecracker(dry bool) error {
 		sort.Strings(names)
 		fmt.Printf("== install %s from firecracker %s (%s), SHA-256 checked\n", strings.Join(names, ", "), tag, arch)
 		if !dry {
-			if err := installFirecracker(tag, arch, want); err != nil {
+			pin := ""
+			if pinned {
+				pin = fcPinnedArchive[arch]
+			}
+			if err := installFirecracker(tag, arch, pin, want); err != nil {
 				return err
 			}
 		}
@@ -86,13 +122,16 @@ func setupFirecracker(dry bool) error {
 	if _, err := os.Stat(kernel); err == nil {
 		fmt.Println("== guest kernel present:", kernel)
 	} else {
-		key, err := ciKernel(tag, arch)
-		if err != nil {
-			return err
+		key, pin := fcPinnedKernel[arch].key, fcPinnedKernel[arch].sha256
+		if !pinned {
+			if key, err = ciKernel(tag, arch); err != nil {
+				return err
+			}
+			pin = ""
 		}
 		fmt.Printf("== download the guest kernel %s to %s (configuration checked)\n", path.Base(key), kernel)
 		if !dry {
-			if err := installKernel(key, kernel); err != nil {
+			if err := installKernel(key, pin, kernel); err != nil {
 				return err
 			}
 		}
@@ -141,19 +180,23 @@ func get(url string, max int64) ([]byte, error) {
 }
 
 // installFirecracker extracts the binaries in bins (release name → destination) from the release archive.
-func installFirecracker(tag, arch string, bins map[string]string) error {
+// pin is the SHA-256 built into tsbox; "" checks against the release's hash file instead.
+func installFirecracker(tag, arch, pin string, bins map[string]string) error {
 	name := fmt.Sprintf("firecracker-%s-%s.tgz", tag, arch)
 	tgz, err := get(fcReleases+"/download/"+tag+"/"+name, 256<<20)
 	if err != nil {
 		return err
 	}
-	sumFile, err := get(fcReleases+"/download/"+tag+"/"+name+".sha256.txt", 4096)
-	if err != nil {
-		return err
+	if pin == "" {
+		sumFile, err := get(fcReleases+"/download/"+tag+"/"+name+".sha256.txt", 4096)
+		if err != nil {
+			return err
+		}
+		if f := strings.Fields(string(sumFile)); len(f) > 0 {
+			pin = f[0]
+		}
 	}
-	want := strings.Fields(string(sumFile))
-	got := sha256.Sum256(tgz)
-	if len(want) == 0 || !strings.EqualFold(want[0], hex.EncodeToString(got[:])) {
+	if pin == "" || !strings.EqualFold(pin, sha256Hex(tgz)) {
 		return fmt.Errorf("%s: SHA-256 does not match", name)
 	}
 	zr, err := gzip.NewReader(bytes.NewReader(tgz))
@@ -223,7 +266,9 @@ func versionLess(a, b string) bool {
 	return len(x) < len(y)
 }
 
-func installKernel(key, dst string) error {
+// installKernel downloads a guest kernel of the CI bucket. pin is its SHA-256 built into tsbox ("" = only
+// the configuration and the ELF header are checked).
+func installKernel(key, pin, dst string) error {
 	cfg, err := get(fcBucket+"/"+key+".config", 4<<20)
 	if err != nil {
 		return err
@@ -236,6 +281,9 @@ func installKernel(key, dst string) error {
 	img, err := get(fcBucket+"/"+key, 256<<20)
 	if err != nil {
 		return err
+	}
+	if pin != "" && !strings.EqualFold(pin, sha256Hex(img)) {
+		return fmt.Errorf("guest kernel %s: SHA-256 does not match the pinned value", path.Base(key))
 	}
 	if !bytes.HasPrefix(img, []byte("\x7fELF")) {
 		return fmt.Errorf("guest kernel %s: not an ELF image", path.Base(key))

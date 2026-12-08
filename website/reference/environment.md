@@ -36,6 +36,7 @@
 |---|---|---|
 | `TSBOX_FIRECRACKER` | `firecracker` in `PATH` | Firecracker binary |
 | `TSBOX_FC_KERNEL` | `/var/lib/tsbox/firecracker/vmlinux` | guest kernel |
+| `TSBOX_FC_VERSION` | the version pinned in tsbox | `tsbox setup --firecracker`: `latest` or a tag such as `v1.19.0` instead of the pinned release; such downloads are only checked against the release's own hash file |
 | `TSBOX_FC_JAILER` | `jailer` from `PATH` if present | `1` (jailer from `PATH`) or a path: run every VMM under the jailer; `0`: without jailer |
 
 ## Development and tests
