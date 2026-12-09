@@ -320,10 +320,10 @@ SystemCallArchitectures=native
 ProtectKernelTunables=yes
 ProtectHostname=yes
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK AF_VSOCK
-# Capabilities: mounts, namespaces and cgroups (SYS_ADMIN), runsc's systrap (SYS_PTRACE), the jailer
-# (SYS_CHROOT, MKNOD, SETUID/SETGID), files of other UIDs, signals to box processes, rlimits and the
-# oom_score_adj of boxes (SYS_RESOURCE), runsc's empty network namespace (NET_ADMIN), a gateway on a low port.
-CapabilityBoundingSet=CAP_SYS_ADMIN CAP_SYS_PTRACE CAP_SYS_CHROOT CAP_MKNOD CAP_SETUID CAP_SETGID CAP_SETPCAP CAP_CHOWN CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH CAP_FOWNER CAP_FSETID CAP_KILL CAP_SYS_RESOURCE CAP_NET_ADMIN CAP_NET_BIND_SERVICE
+# Capabilities tsboxd, runsc, firecracker and the jailer never need. A deny list on purpose: runsc hands
+# capabilities of its own choosing to its gofer and sandbox processes, and an allow list without one of
+# them made its exec fail ("cannot create gofer process: operation not permitted").
+CapabilityBoundingSet=~CAP_SYS_MODULE CAP_SYS_RAWIO CAP_SYS_BOOT CAP_SYS_TIME CAP_WAKE_ALARM CAP_BLOCK_SUSPEND CAP_MAC_ADMIN CAP_MAC_OVERRIDE CAP_AUDIT_CONTROL CAP_AUDIT_READ CAP_SYSLOG CAP_LINUX_IMMUTABLE CAP_SYS_PACCT CAP_SYS_TTY_CONFIG CAP_LEASE
 
 [Install]
 WantedBy=multi-user.target
