@@ -3,6 +3,30 @@
 All notable changes to tsbox. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions are the tags `v<version>` (see CONTRIBUTING.md, Releases).
 
+## [Unreleased]
+
+### Security
+
+- **tsboxd runs without root** ([docs/rootless-daemon.md](docs/rootless-daemon.md)): the systemd unit of
+  `tsbox setup` runs `tsbox daemon --system` as the system user `tsbox` with no capabilities. gVisor runs as
+  `runsc --rootless`, so sentry and gofer are no longer host UID 0. Every Firecracker VMM runs in a jail of
+  user, mount, PID, IPC, UTS and network namespaces (`tsbox __fcjail`) with its own UID/GID from tsbox's
+  subordinate IDs (63000-63999, `newuidmap`, package `uidmap`). That is the jailer's chroot and per-VM UID
+  without root. Boxes get cgroups below the service's own (`Delegate=yes`). The unit adds
+  `ProtectSystem=strict`, `ProtectHome=read-only`, `ProtectProc=invisible`, `DevicePolicy=closed`, a syscall
+  deny list and a capability allow list; `systemd-analyze security` rates it 4.8 instead of 7.0. As root
+  (library, tests, a unit started by hand), everything works as before.
+
+### Changed
+
+- **The system daemon reads scripts, local SDKs and `file:` secrets with the rights of the user `tsbox`.**
+  Paths it may not read are refused with a hint (`setfacl`). Scripts in home directories need
+  `setfacl -m u:tsbox:x` on the parent directories and `setfacl -R -m u:tsbox:rX` on the project.
+  `tsbox setup --force` moves an existing root installation over: it creates the user, its subordinate IDs
+  and, on Ubuntu ≥ 23.10, an AppArmor profile for user namespaces. It hands `/var/lib/tsbox` to tsbox (rootfs
+  and profiles stay root's) and removes the files only root may read from the rootfs (shadow, locks,
+  ldconfig cache). `build-rootfs.sh` does the same for new rootfs directories.
+
 ## [0.8.3] - 2026-12-09
 
 ### Fixed

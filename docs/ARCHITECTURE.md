@@ -379,7 +379,7 @@ If the process dies, open calls fail with `unavailable`; the next open restarts 
 - Bugs in gVisor or the kernel; side channels between boxes.
 - A compromised init can impersonate scripts of the same box (the box is the trust domain).
 - The per-script RSS limit is only approximate under gVisor (`VmRSS − baseline`, spike finding 1). init measures the baseline (VmRSS of an empty Deno, about 1 s) only at the first start of a rootfs and init binary; the engine keeps the value in `<state>/baseline-rss.json` and passes it to later starts. An idle script therefore reports 0 RSS.
-- Access to tsboxd corresponds to the `docker` group: whoever reaches the socket starts boxes with the daemon's rights. The system daemon runs as root and reads script, SDK and `file:` paths with root rights.
+- Access to tsboxd corresponds to the `docker` group: whoever reaches the socket starts boxes with the daemon's rights. The system daemon runs as the user `tsbox` without capabilities and reads script, SDK and `file:` paths with that user's rights ([rootless-daemon.md](rootless-daemon.md)); started as root, with root rights.
 - Installed SDKs live in the daemon's state; a user's `tsbox sdk add` does not affect the system daemon.
 
 ## 8. Platforms

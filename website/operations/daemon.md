@@ -24,22 +24,45 @@ time.
 ## Linux: systemd
 
 ```bash
-sudo tsbox setup                 # rootfs, group tsbox, /etc/systemd/system/tsboxd.service
+sudo tsbox setup                 # rootfs, user and group tsbox, /etc/systemd/system/tsboxd.service
 sudo usermod -aG tsbox alice     # access like the docker group – then log in again
 systemctl status tsboxd
 journalctl -u tsboxd -f
 ```
 
-The unit runs `tsbox daemon --system` as root with `OOMScoreAdjust=-500`. `tsbox setup` passes `TSBOX_ROOTFS`
-and `TSBOX_PROFILES` from its environment into the unit. tsboxd itself is hardened with `NoNewPrivileges`,
-`ProtectSystem=full` (`/usr`, `/boot`, `/etc` read-only), `ProtectKernelModules`, `ProtectKernelLogs`,
-`ProtectKernelTunables`, `ProtectClock`, `ProtectHostname`, `RestrictRealtime`, `RestrictSUIDSGID`,
-`LockPersonality`, `SystemCallArchitectures=native`, `RestrictAddressFamilies` (unix, inet, inet6, netlink,
-vsock) and a `CapabilityBoundingSet` without the capabilities none of tsboxd, runsc, firecracker and the jailer
-need (modules, raw I/O, boot, time, MAC, audit, syslog, …). `systemd-analyze security tsboxd` rates it 7.0;
-the rest is what a root daemon that mounts, creates namespaces and cgroups and opens `/dev/kvm` needs. The CI
-job `systemd` runs gVisor and Firecracker boxes under exactly this unit (`scripts/test-systemd-unit.sh`). An
-existing unit is only replaced with `tsbox setup --force`.
+The unit runs `tsbox daemon --system` **as the system user `tsbox`, not as root**, with no capabilities and
+`OOMScoreAdjust=-500`. gVisor runs as `runsc --rootless`. Every Firecracker VMM runs in a jail of user
+namespaces with its own UID and GID (63000 + n, subordinate IDs of tsbox, mapped with `newuidmap` from the
+package `uidmap`). Boxes get cgroups below the service's own (`Delegate=yes`). Details and measurements:
+[`docs/rootless-daemon.md`](https://github.com/rif223/tsbox/blob/main/docs/rootless-daemon.md).
+
+`tsbox setup` creates the user (group `tsbox`, member of /dev/kvm's group) and its subordinate IDs. On Ubuntu
+≥ 23.10 it also writes an AppArmor profile that allows tsbox and runsc to create user namespaces. It hands
+`/var/lib/tsbox` to the user (the rootfs and the profiles stay root's), removes the few files only root may
+read from the rootfs, and passes `TSBOX_ROOTFS` and `TSBOX_PROFILES` from its environment into the unit.
+Firecracker needs `apt install uidmap`. An existing unit is only replaced with `tsbox setup --force`, which
+moves an existing root installation over.
+
+Hardening on top of the user: `ProtectSystem=strict` (writable only `/var/lib/tsbox`, `/run/tsbox` and `/tmp`),
+`ProtectHome=read-only`, `PrivateIPC`, `RemoveIPC`, `ProtectProc=invisible`, `DevicePolicy=closed` with only
+`/dev/kvm`, `ProtectKernelModules`, `ProtectKernelLogs`, `ProtectKernelTunables`, `ProtectClock`,
+`ProtectHostname`, `RestrictRealtime`, `RestrictSUIDSGID`, `LockPersonality`,
+`SystemCallArchitectures=native`, a syscall deny list, `RestrictAddressFamilies` (unix, inet, inet6, netlink,
+vsock) and a capability allow list. The allow list only bounds what runsc and the VMM jails may hold in their
+own user namespaces. `systemd-analyze security tsboxd` rates it 4.8 (was 7.0 as root). `NoNewPrivileges` is
+off because newuidmap is setuid root. The CI job `systemd` runs gVisor and Firecracker boxes under exactly
+this unit and checks that no process of a box runs as root (`scripts/test-systemd-unit.sh`).
+
+**Scripts are read with the rights of the user tsbox.** tsboxd reads a script's directory, local SDKs and
+`file:` secrets by path, on every start. A path tsbox may not read is refused with a hint. Scripts in `/srv`,
+`/opt`, `/tmp` or another readable directory work as before. For a project in a home directory (Ubuntu
+creates them 0750), grant access:
+
+```bash
+setfacl -m u:tsbox:x ~                    # each parent directory: enter only
+setfacl -R -m u:tsbox:rX ~/proj           # the project: read
+setfacl -m u:tsbox:r ~/secrets/api-token  # file: secrets
+```
 
 ### Configuration
 
@@ -92,12 +115,13 @@ Boxes, rootfs and the group stay.
 | | |
 |---|---|
 | User socket | directory 0700, socket 0600 – only you |
-| System socket | directory 0750, socket 0660 `root:tsbox` |
+| System socket | directory 0750, socket 0660 `tsbox:tsbox` (systemd unit; `root:tsbox` when root runs it) |
 | Windows pipe | DACL for your SID only; the client verifies the pipe server's owner |
 
-Membership in the group `tsbox` is **equivalent to root** (like the `docker` group): its members start boxes with
-external providers that run on the host, and the system daemon reads script, SDK and `file:` paths with root
-rights. See [Security](/security/limits).
+Membership in the group `tsbox` is **equivalent to the user `tsbox`** (like the `docker` group): its members
+start boxes with external providers that run on the host as tsbox, and the system daemon reads script, SDK and
+`file:` paths with the rights of tsbox. Under a system daemon that runs as root (an old unit, or started by
+hand), the group is equivalent to root. See [Security](/security/limits).
 
 ## One daemon per state
 

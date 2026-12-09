@@ -78,7 +78,7 @@ Interpretation:
 - **Driver per box** (like Docker's runtimes): one daemon runs boxes with every usable driver, and every
   box names its own: there is no default driver (a box without one is refused; `TSBOX_DRIVER` is ignored with a
   warning in the daemon log). Separate daemons per driver were a workaround with no gain in isolation: the
-  system daemon runs as root anyway. Drivers load on first use; a failed load is retried after 30 s, so a
+  drivers run under the same daemon user anyway. Drivers load on first use; a failed load is retried after 30 s, so a
   driver set up later works without a restart. Creating a box stores its driver. Isolating and other builds have separate slot limits, so a dev build never waits for a
   sandbox build. gVisor and Firecracker share the artifact cache (both build with the rootfs's Deno).
 

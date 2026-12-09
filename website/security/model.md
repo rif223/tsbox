@@ -6,7 +6,7 @@
 |---|---|---|
 | **Script author** (the main one) | any TypeScript in a box; any bytes on its stdout; HTTP answers through the gateway (exposed boxes) | the host, other boxes and tenants, secrets of SDKs, the network behind the host |
 | **Gateway client** | any HTTP request to exposed boxes | other boxes, the browser sessions of other applications on the same host name |
-| **Local user with socket access** (group `tsbox`) | everything the API offers | counts as root (like the `docker` group): not a boundary tsbox defends |
+| **Local user with socket access** (group `tsbox`) | everything the API offers | counts as the user tsbox that runs tsboxd (as root if root runs it), like the `docker` group: not a boundary tsbox defends |
 
 **Assets:** the host (root on it), other boxes and tenants (code, kv data, logs), secrets that only providers
 hold (`env:`/`file:` values), the networks the host can reach, the availability of tsboxd and of other boxes.
@@ -14,7 +14,8 @@ hold (`env:`/`file:` values), the networks the host can reach, the availability 
 ## Trust zones
 
 ```
-T0   host: tsboxd (engine), built-in providers, secrets, state              trusted
+T0   host: tsboxd (engine; user tsbox, no capabilities), built-in providers,
+     secrets, state                                                           trusted
 T0c  CLI / API clients with access to the socket or pipe                     like the docker group (= rights of tsboxd)
 T0'  external providers (host processes, installed by the operator)         trusted by the operator
 ═════ stdin/stdout of "runsc run" (frames) ═════════════════════════════════════════════════
@@ -26,10 +27,18 @@ T2   script: Deno, own UID, no capabilities, no_new_privs, RLIMIT_NPROC, empty e
 TB   build sandbox (gVisor, no network, UID 65534, sources ro, output via stdout)  untrusted
 ```
 
+The system daemon of `tsbox setup` runs as the **user tsbox without root**
+([`docs/rootless-daemon.md`](https://github.com/rif223/tsbox/blob/main/docs/rootless-daemon.md)). A bug in
+tsboxd itself is no longer root on the host. gVisor runs as `runsc --rootless`, so the sentry and gofer of
+T1 run as host UID tsbox, not as host UID 0.
+
 With the **firecracker** driver, T1 is a microVM instead of a gVisor sandbox: its own guest kernel, no network
-device, only vsock to the host. On the host, the VMM process runs under the **jailer** (chroot, own UID/GID per
-VM) whenever the jailer is installed – a VMM escape then lands as an unprivileged user in an almost empty
-directory. Everything the guest sends over vsock (frames, stats, build results) is untrusted and size-bounded.
+device, only vsock to the host. On the host, every VMM process runs jailed: in a chroot with nothing but its
+kernel, image and sockets, as its own UID/GID per VM, without capabilities. Under the system daemon the jail is
+`tsbox __fcjail` (user, mount, PID, IPC, UTS and network namespaces, UIDs from tsbox's subordinate IDs). Under
+root it is Firecracker's jailer whenever that is installed. A VMM escape lands as an unprivileged user in an
+almost empty directory. Everything the guest sends over vsock (frames, stats, build results) is untrusted and
+size-bounded.
 
 The **gateway** (zone T0, inside tsboxd) is the only way in for HTTP. It hands requests to exposed boxes as
 frames, drops `Cookie` and – when the serve token was checked – `Authorization`, and lets a box redirect only
@@ -40,8 +49,8 @@ within the gateway's origin.
 | Configuration | For untrusted code? |
 |---|---|
 | system daemon + `gvisor` | yes |
-| system daemon + `firecracker` with the jailer installed | yes – strongest separation between boxes |
-| `firecracker` without the jailer (`TSBOX_FC_JAILER=0`) | not recommended: a VMM escape is root on the host |
+| system daemon + `firecracker` (user-namespace jail; as root: with the jailer installed) | yes – strongest separation between boxes |
+| `firecracker` as root without the jailer (`TSBOX_FC_JAILER=0`) | not recommended: a VMM escape is root on the host |
 | `dev` driver (any daemon or the Go API) | **no** – Deno's permissions are the only boundary; the system daemon refuses it unless `--allow-dev-driver` |
 | gateway on a non-loopback address without a serve token | only for boxes meant to be public; put a TLS proxy in front |
 
@@ -65,9 +74,10 @@ therefore trusts nothing that comes out of a box except what it can verify from 
 | I9 | Only checked artifacts run | content-addressed, init checks SHA-256 before every start | `TestIntegrity` |
 | I10 | Build without network and without host write access | build sandbox (gVisor) or `--no-remote --no-npm` (dev) | `TestBuildSandbox`, build unit tests |
 | I11 | Scripts of one box cannot reach each other | own UID, no ptrace/kill; `cmdline`/`status` stay readable (gVisor ignores `hidepid`) | `TestSiblingsAndNetwork` |
-| I12 | Only authorized users control tsboxd | socket 0600 (user) or 0660 `root:tsbox` (system), directories 0700/0750 with owner check; Windows: named pipe with a DACL for the user only, the client checks the owner of the pipe server | `TestAutostartIdleAndPerms` |
+| I12 | Only authorized users control tsboxd | socket 0600 (user) or 0660 `tsbox:tsbox` (system), directories 0700/0750 with owner check; Windows: named pipe with a DACL for the user only, the client checks the owner of the pipe server | `TestAutostartIdleAndPerms` |
 | I13 | No unisolated box under the root daemon | the system daemon refuses the dev driver unless `--allow-dev-driver` | `TestRequireIsolation`, `TestDriverRequireIsolation` |
-| I14 | A VMM escape is not root | jailer by default when installed; chroot and own UID per VM | `TestFirecrackerJail`, Firecracker E2E with the jailer |
+| I14 | A VMM escape is not root | system daemon: `tsbox __fcjail`, as root: the jailer by default when installed; chroot and own UID per VM, no capabilities | `TestFirecrackerJail`, Firecracker E2E with the jailer, `scripts/test-systemd-unit.sh` (no box process is root) |
+| I15 | A bug in tsboxd is not root | the system daemon runs as the user tsbox without capabilities, `runsc --rootless`, cgroups delegated by systemd, hardened unit | `scripts/test-systemd-unit.sh` (CI job `systemd`) |
 | I15 | The gateway leaks nothing to a box and is no redirector | `Cookie` dropped, `Authorization` dropped after the token check, cross-origin `Location` dropped | `TestServeTokenAndRoundRobin`, `TestForwardHeader`, `TestGatewayLocation` |
 
 ## How it is tested

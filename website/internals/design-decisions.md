@@ -7,7 +7,7 @@ Why tsbox works the way it does. The full, continuously updated notes are in
 
 - **A driver per box, no default.** One daemon runs boxes with every usable driver, like Docker's runtimes. Every
   box names its own driver, so a box never silently falls back to `dev`. Separate daemons per driver were a
-  workaround with no gain in isolation – the system daemon runs as root anyway. Drivers load on first use; a
+  workaround with no gain in isolation – all drivers run under the same daemon user anyway. Drivers load on first use; a
   failed load is retried after 30 s, so a driver set up later works without a restart.
 - **Named pipes on Windows** instead of AF_UNIX: `connect` on AF_UNIX failed with `WSAEINVAL` and left socket files
   behind. The pipe has a DACL for the user only; the client checks the server process's owner, so `env:` secrets
