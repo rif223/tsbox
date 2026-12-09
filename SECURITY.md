@@ -10,12 +10,23 @@ Please do **not** open a public issue. Use GitHub's private vulnerability report
 which driver (gvisor, firecracker, dev), tsbox version and operating system you used. You will get an answer as
 soon as possible; fixes are released together with a security advisory.
 
+## Supported versions
+
+Security fixes go into the newest release only. Update to the latest 0.8.x.
+
+## Published advisories
+
+| Advisory | Severity | Affected | Fixed in |
+|---|---|---|---|
+| [GHSA-r9pf-mj3x-j9hm](https://github.com/rif223/tsbox/security/advisories/GHSA-r9pf-mj3x-j9hm): the system daemon ran dev-driver boxes as root without isolation; Firecracker VMMs ran as root without the jailer by default | high | ≤ 0.7.0 | 0.8.0 |
+| [GHSA-r44x-h42j-x3hv](https://github.com/rif223/tsbox/security/advisories/GHSA-r44x-h42j-x3hv): the gateway forwarded `Cookie` and `Authorization` (serve token) to box scripts | moderate | ≤ 0.7.0 | 0.8.0 |
+
 ## What isolates scripts
 
 | Driver | Boundary | Use for |
 |---|---|---|
 | `gvisor` (Linux) | gVisor's user-space kernel (sentry) with its seccomp filter; no network, read-only rootfs, no host sockets, own UID per script | untrusted code |
-| `firecracker` (Linux with KVM) | one microVM per box (hardware virtualization); no network device, read-only rootfs, own UID per script, `hidepid=2`; optional jailer (chroot, own UID per VMM) | untrusted code, strong separation between boxes |
+| `firecracker` (Linux with KVM) | one microVM per box (hardware virtualization); no network device, read-only rootfs, own UID per script, `hidepid=2`; the jailer (chroot, own UID per VMM) whenever it is installed | untrusted code, strong separation between boxes |
 | `dev` (Windows, macOS, Linux) | **none** – only Deno's permissions | your own, trusted code only |
 
 There is no default driver: every box names its own (`tsbox run --driver`, `BoxSpec.Driver`), so a box never

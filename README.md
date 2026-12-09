@@ -9,6 +9,13 @@ Run TypeScript (Deno) in isolation – like Docker, but for scripts.
 - Inside it one Deno process per **script**, with its own UID and its own limits.
 - The only channel is stdin/stdout (no network, no writable host path).
 
+> [!IMPORTANT]
+> **Versions up to 0.7.0 have known vulnerabilities** – update to 0.8.0 or newer:
+> [GHSA-r9pf-mj3x-j9hm](https://github.com/rif223/tsbox/security/advisories/GHSA-r9pf-mj3x-j9hm) (high: the system
+> daemon ran dev-driver boxes as root; Firecracker without the jailer by default) and
+> [GHSA-r44x-h42j-x3hv](https://github.com/rif223/tsbox/security/advisories/GHSA-r44x-h42j-x3hv) (moderate: the
+> gateway forwarded `Cookie` and `Authorization` to boxes). See [SECURITY.md](SECURITY.md#published-advisories).
+
 > **Documentation: https://rif223.github.io/tsbox/**
 >
 > Background: [architecture](docs/ARCHITECTURE.md), [notes](docs/NOTES.md) (measurements, design decisions, limits),
