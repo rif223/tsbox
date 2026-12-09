@@ -171,6 +171,7 @@ func Run(ctx context.Context, cfg Config) error {
 		defer stopGateway()
 	}
 	d.restore(baseCtx)
+	d.pruneContexts()
 	srvErr := make(chan error, 1)
 	go func() { srvErr <- srv.Serve(ln) }()
 	d.log.Info("tsboxd ready", "socket", cfg.Socket, "state", cfg.StateDir, "idle", cfg.Idle)
@@ -382,6 +383,9 @@ func (d *Daemon) create(ctx context.Context, req client.CreateRequest, attached 
 	if !boxName.MatchString(name) {
 		return nil, &client.Error{Status: 400, Code: "invalid", Message: fmt.Sprintf("invalid box name %q (allowed: a-z, 0-9, -, 1-48 characters)", name)}
 	}
+	if err := d.requireContexts(req.Spec); err != nil {
+		return nil, err
+	}
 	r := &record{name: name, spec: req.Spec, created: time.Now(), desired: "stopped", autoRemove: req.AutoRemove,
 		env: req.Env, attached: attached}
 	d.mu.Lock()
@@ -572,6 +576,7 @@ func (d *Daemon) remove(ctx context.Context, name string, force bool) error {
 	}
 	d.mu.Unlock()
 	d.onEvent(tsbox.Event{At: time.Now(), Kind: client.EventBoxRemoved, Box: name})
+	d.pruneContexts()
 	return nil
 }
 

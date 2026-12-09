@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"os/user"
+	"path"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -674,6 +675,19 @@ func (e *Engine) bundle(ctx context.Context, drv driver.Driver, entry string, im
 	return a, unreadableHint(err)
 }
 
+// ContextDir is where tsboxd stores the uploaded build context hash (ScriptSpec.Context) in stateDir.
+func ContextDir(stateDir, hash string) string {
+	return filepath.Join(stateDir, "contexts", hash)
+}
+
+// entryPath is the file the build reads: Entry itself, or its name in the uploaded context.
+func (e *Engine) entryPath(s ScriptSpec) string {
+	if s.Context == "" {
+		return s.Entry
+	}
+	return filepath.Join(ContextDir(e.cfg.stateDir, s.Context), path.Base(strings.ReplaceAll(s.Entry, `\`, "/")))
+}
+
 // unreadableHint explains a permission error of a build without root: tsboxd reads scripts with the rights
 // of its user (the systemd unit runs it as tsbox, docs/rootless-daemon.md).
 func unreadableHint(err error) error {
@@ -684,8 +698,8 @@ func unreadableHint(err error) error {
 	if u, uerr := user.Current(); uerr == nil {
 		name = u.Username
 	}
-	return fmt.Errorf("%w (tsboxd runs as the user %s and reads scripts with its rights: give it read access, e.g. setfacl -m u:%s:x <each parent directory> and setfacl -R -m u:%s:rX <the script's directory>)",
-		err, name, name, name)
+	return fmt.Errorf("%w (tsboxd runs as the user %s; a current tsbox CLI uploads the script's directory, an older one makes tsboxd read it with its own rights: update the box with a current tsbox, or give %s read access)",
+		err, name, name)
 }
 
 // buildSlots is the number of builds an engine runs at the same time, for isolating drivers and for the

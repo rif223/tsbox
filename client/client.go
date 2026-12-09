@@ -102,18 +102,23 @@ func (c *Client) do(ctx context.Context, method, path string, body any) (*http.R
 		return nil, err
 	}
 	if resp.StatusCode >= 300 {
-		defer resp.Body.Close()
-		var e struct {
-			Error *Error `json:"error"`
-		}
-		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-		if json.Unmarshal(b, &e) != nil || e.Error == nil {
-			return nil, &Error{Status: resp.StatusCode, Code: "internal", Message: fmt.Sprintf("tsboxd: HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(b)))}
-		}
-		e.Error.Status = resp.StatusCode
-		return nil, e.Error
+		return nil, responseError(resp)
 	}
 	return resp, nil
+}
+
+// responseError turns an error response into *Error and closes its body.
+func responseError(resp *http.Response) error {
+	defer resp.Body.Close()
+	var e struct {
+		Error *Error `json:"error"`
+	}
+	b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if json.Unmarshal(b, &e) != nil || e.Error == nil {
+		return &Error{Status: resp.StatusCode, Code: "internal", Message: fmt.Sprintf("tsboxd: HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(b)))}
+	}
+	e.Error.Status = resp.StatusCode
+	return e.Error
 }
 
 func (c *Client) call(ctx context.Context, method, path string, body, out any) error {
@@ -181,6 +186,9 @@ func (c *Client) List(ctx context.Context, all bool) ([]Box, error) {
 func (c *Client) Create(ctx context.Context, req CreateRequest) (Box, error) {
 	req.Attach = false
 	var b Box
+	if err := c.UploadContexts(ctx, &req.Spec); err != nil {
+		return b, err
+	}
 	return b, c.call(ctx, http.MethodPost, "/boxes", req, &b)
 }
 
@@ -189,6 +197,10 @@ func (c *Client) Create(ctx context.Context, req CreateRequest) (Box, error) {
 func (c *Client) Attach(ctx context.Context, req CreateRequest) iter.Seq2[AttachMsg, error] {
 	req.Attach, req.Start = true, true
 	return func(yield func(AttachMsg, error) bool) {
+		if err := c.UploadContexts(ctx, &req.Spec); err != nil {
+			yield(AttachMsg{}, err)
+			return
+		}
 		resp, err := c.do(ctx, http.MethodPost, "/boxes", req)
 		if err != nil {
 			yield(AttachMsg{}, err)
@@ -267,6 +279,9 @@ func LookupEnv(spec tsbox.BoxSpec) map[string]string {
 // Update replaces the specification of a box (see UpdateRequest).
 func (c *Client) Update(ctx context.Context, name string, req UpdateRequest) (Box, error) {
 	var b Box
+	if err := c.UploadContexts(ctx, &req.Spec); err != nil {
+		return b, err
+	}
 	return b, c.call(ctx, http.MethodPut, "/boxes/"+url.PathEscape(name), req, &b)
 }
 

@@ -127,8 +127,12 @@ type HealthStatus struct {
 
 // ScriptSpec describes a script of a box.
 type ScriptSpec struct {
-	Name    string          `json:"name"`             // [a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}
-	Entry   string          `json:"entry"`            // path to the .ts file
+	Name  string `json:"name"`  // [a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}
+	Entry string `json:"entry"` // path to the .ts file
+	// Context is the SHA-256 of the script's directory as a client uploaded it to tsboxd (package client):
+	// the build then uses that snapshot (<state>/contexts/<hash>/<file name of Entry>) instead of reading
+	// Entry's directory, and Entry only names the original file. Empty: Entry is read where it is.
+	Context string          `json:"context,omitempty"`
 	Params  json.RawMessage `json:"params,omitempty"` // JSON, at most MaxParams (MaxParamsWindows with dev on Windows)
 	Limits  ScriptLimits    `json:"limits"`
 	Restart *RestartPolicy  `json:"restart,omitempty"` // nil = the box's policy

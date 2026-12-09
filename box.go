@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/rif223/tsbox/internal/build"
+	"github.com/rif223/tsbox/internal/buildctx"
 	"github.com/rif223/tsbox/internal/driver"
 	"github.com/rif223/tsbox/internal/fsutil"
 	"github.com/rif223/tsbox/internal/initbox"
@@ -175,6 +176,9 @@ func normalize(s BoxSpec) (BoxSpec, error) {
 		if sc.Entry == "" && len(sc.debugExec) == 0 {
 			return s, fmt.Errorf("script %q: entry missing", sc.Name)
 		}
+		if sc.Context != "" && !buildctx.ValidHash(sc.Context) {
+			return s, fmt.Errorf("script %q: invalid context %q", sc.Name, sc.Context)
+		}
 		if len(sc.Params) > 0 {
 			if !json.Valid(sc.Params) {
 				return s, fmt.Errorf("script %q: params are not valid JSON", sc.Name)
@@ -325,7 +329,7 @@ func buildParallel() int { return max(1, min(4, runtime.GOMAXPROCS(0))) }
 
 // buildScript builds one script and copies the artifact into adir. It writes only s.artifact.
 func (b *Box) buildScript(ctx context.Context, s *script, adir string) error {
-	a, err := b.e.bundle(ctx, b.driver, s.spec.Entry, b.imports)
+	a, err := b.e.bundle(ctx, b.driver, b.e.entryPath(s.spec), b.imports)
 	if err != nil {
 		return err
 	}

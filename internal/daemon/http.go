@@ -26,6 +26,8 @@ func (d *Daemon) routes() http.Handler {
 	m.HandleFunc("GET /v1/info", d.quick(d.hInfo))
 	m.HandleFunc("GET /v1/boxes", d.quick(d.hList))
 	m.HandleFunc("POST /v1/boxes", d.hCreate)
+	m.HandleFunc("HEAD /v1/contexts/{hash}", d.quick(d.hContextHead))
+	m.HandleFunc("PUT /v1/contexts/{hash}", d.hContextPut)
 	m.HandleFunc("GET /v1/boxes/{name}", d.quick(d.hInspect))
 	m.HandleFunc("POST /v1/boxes/{name}/start", d.hStart)
 	m.HandleFunc("POST /v1/boxes/{name}/stop", d.hStop)

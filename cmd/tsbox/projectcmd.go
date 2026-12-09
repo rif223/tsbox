@@ -102,7 +102,7 @@ func upCmd(args []string) int {
 						fmt.Printf("%s: up to date\n", spec.Name)
 						continue
 					}
-					if _, err := c.Start(ctx, spec.Name, env); err != nil {
+					if err := startFresh(ctx, c, spec.Name); err != nil {
 						fmt.Fprintf(os.Stderr, "tsbox: %s: %v\n", spec.Name, err)
 						return 1
 					}

@@ -14,8 +14,7 @@ cd "$(dirname "$0")/.." || exit 2
 # Talk to the systemd-managed daemon only, never to an autostarted user daemon.
 export TSBOX_HOST="${TSBOX_HOST:-unix:///run/tsbox/tsboxd.sock}" TSBOX_NO_AUTOSTART=1
 fail=0
-# tsboxd reads scripts with the rights of the user tsbox: the scripts go to a directory it may read (the
-# checkout may live in a home directory it cannot enter).
+# The scripts go to a temporary directory (the CLI uploads a script's directory, so tsbox needs no access).
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 chmod 0755 "$tmp"
@@ -89,11 +88,16 @@ else
 fi
 "$TSBOX" rm -f unit-test-dev >/dev/null 2>&1
 
-echo "== a script tsbox may not read is refused with a hint"
+echo "== a script in a directory tsbox may not read runs: the CLI uploads the directory"
 mkdir -m 0700 "$tmp/private" && cp examples/hello.ts "$tmp/private/"
-out="$("$TSBOX" run --driver gvisor --name unit-test-private "$tmp/private/hello.ts" 2>&1)"
-if grep -q "reads scripts with its rights" <<<"$out"; then echo "ok   refused: ${out:0:100}…"; else echo "FAIL $out"; fail=1; fi
+check "$TSBOX" run --driver gvisor --name unit-test-private "$tmp/private/hello.ts"
 "$TSBOX" rm -f unit-test-private >/dev/null 2>&1
+
+echo "== the system daemon reads no script by path (create without an uploaded context)"
+spec='{"spec":{"name":"unit-test-path","driver":"gvisor","scripts":[{"name":"main","entry":"'"$tmp"'/hello.ts"}]}}'
+out="$(curl -s --unix-socket /run/tsbox/tsboxd.sock -X POST -H 'Content-Type: application/json' -d "$spec" http://tsboxd/v1/boxes)"
+if grep -q "reads no script by path" <<<"$out"; then echo "ok   refused"; else echo "FAIL $out"; fail=1; fi
+"$TSBOX" rm -f unit-test-path >/dev/null 2>&1
 
 echo "== tsboxd log (warnings and errors)"
 journalctl -u tsboxd --since "-5 min" --no-pager | grep -Ei "warn|error|denied|read-only" | tail -n 20

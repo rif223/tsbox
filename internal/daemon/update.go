@@ -51,6 +51,10 @@ func (d *Daemon) hUpdate(w http.ResponseWriter, r *http.Request) {
 }
 
 func (d *Daemon) update(ctx context.Context, r *record, spec tsbox.BoxSpec, env map[string]string, grace time.Duration) error {
+	if err := d.requireContexts(spec); err != nil {
+		return err
+	}
+	defer d.pruneContexts() // the old specification's contexts
 	r.op.Lock()
 	defer r.op.Unlock()
 	d.busy.Add(1)

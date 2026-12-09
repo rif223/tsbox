@@ -369,10 +369,7 @@ func lifecycleCmd(cmd string, args []string) int {
 			case "stop":
 				_, err = c.Stop(ctx, n, *grace)
 			case "start":
-				var info client.Inspect
-				if info, err = c.Inspect(ctx, n); err == nil {
-					_, err = c.Start(ctx, n, client.LookupEnv(info.Spec))
-				}
+				err = startFresh(ctx, c, n)
 			case "restart":
 				_, err = c.Restart(ctx, n, *grace)
 			case "rm":
@@ -503,4 +500,26 @@ func (s *seconds) Set(v string) error {
 	}
 	*s = seconds(d)
 	return nil
+}
+
+// startFresh starts a box with the current content of its scripts' directories: the daemon builds from the
+// snapshot of the last upload, so changed files are uploaded first and swapped in with an update.
+func startFresh(ctx context.Context, c *client.Client, name string) error {
+	info, err := c.Inspect(ctx, name)
+	if err != nil {
+		return err
+	}
+	spec := info.Spec
+	changed, err := c.RefreshContexts(ctx, &spec)
+	if err != nil {
+		return err
+	}
+	env := client.LookupEnv(spec)
+	if changed {
+		if _, err := c.Update(ctx, name, client.UpdateRequest{Spec: spec, Env: env}); err != nil {
+			return err
+		}
+	}
+	_, err = c.Start(ctx, name, env)
+	return err
 }

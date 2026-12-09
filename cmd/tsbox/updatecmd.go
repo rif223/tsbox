@@ -65,6 +65,11 @@ func updateCmd(args []string) int {
 			return 2
 		}
 		absRefs(spec.SDKs)
+		// The current files: the stored specification names the snapshot of the last upload.
+		if _, err := c.RefreshContexts(ctx, &spec); err != nil {
+			fmt.Fprintf(os.Stderr, "tsbox update %s: %v\n", name, err)
+			return 1
+		}
 		req := client.UpdateRequest{Spec: spec, Env: client.LookupEnv(spec)}
 		if *grace > 0 {
 			req.Grace = grace.String()

@@ -829,3 +829,58 @@ func TestRoutesAPI(t *testing.T) {
 		t.Fatalf("stopped box: %+v %v", list, err)
 	}
 }
+
+// TestBuildContextSnapshot: the CLI uploads the script's directory and tsboxd builds from that snapshot
+// (<state>/contexts/<hash>), never from the path: after a daemon restart the box is rebuilt although its
+// files are gone.
+func TestBuildContextSnapshot(t *testing.T) {
+	c := newCLI(t)
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "msg.ts"), []byte("export const msg = \"from the snapshot\";\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "main.ts"), []byte("import { msg } from \"./msg.ts\";\nconsole.log(msg);\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c.ok("run", "-d", "--name", "snap", filepath.Join(dir, "main.ts"))
+	c.waitState("snap", tsbox.BoxExited)
+	cl := c.client()
+	defer cl.Close()
+	in, err := cl.Inspect(context.Background(), "snap")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := in.Spec.Scripts[0].Context
+	if h == "" {
+		t.Fatalf("no context in the specification: %+v", in.Spec.Scripts[0])
+	}
+	if _, err := os.Stat(filepath.Join(tsbox.ContextDir(c.state, h), "msg.ts")); err != nil {
+		t.Fatalf("snapshot: %v", err)
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	c.shutdown()
+	c.ok("start", "snap")
+	c.waitState("snap", tsbox.BoxExited)
+	if out := c.ok("logs", "snap"); strings.Count(out, "from the snapshot") != 2 {
+		t.Fatalf("logs:\n%s", out)
+	}
+	// Edited files take effect with "tsbox start": the CLI uploads the directory again and swaps it in.
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, src := range map[string]string{
+		"msg.ts":  "export const msg = \"edited\";\n",
+		"main.ts": "import { msg } from \"./msg.ts\";\nconsole.log(msg);\n",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c.ok("start", "snap")
+	c.waitState("snap", tsbox.BoxExited)
+	if out := c.ok("logs", "snap"); !strings.Contains(out, "edited") {
+		t.Fatalf("logs after the edit:\n%s", out)
+	}
+}

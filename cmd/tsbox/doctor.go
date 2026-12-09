@@ -328,9 +328,10 @@ KillMode=mixed
 OOMScoreAdjust=-500
 TimeoutStopSec=30
 # Hardening (tsboxd reads untrusted input). Writable only /var/lib/tsbox, /run/tsbox and /tmp, /home read-only
-# (tsboxd reads the clients' scripts, SDKs and file: secrets with the rights of the user tsbox); of the
+# (file: secrets are read by path, with the rights of the user tsbox; scripts arrive as uploads); of the
 # devices only /dev/kvm; no kernel modules, kernel log, clock, realtime scheduling, setuid/setgid files,
-# SysV IPC or other users' processes. Not set on purpose: PrivateTmp (scripts in /tmp must stay visible),
+# SysV IPC or other users' processes. Not set on purpose: PrivateTmp (file: secrets and boxes created before
+# uploaded contexts may live in /tmp),
 # NoNewPrivileges (newuidmap/newgidmap are setuid root), RestrictNamespaces (systemd then refuses clone3,
 # which starts boxes into their cgroups),
 # ProtectControlGroups (box cgroups), PrivateDevices (/dev/kvm), ProcSubset (runsc reads /proc/meminfo),
