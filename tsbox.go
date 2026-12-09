@@ -37,6 +37,8 @@ func Init() {
 		os.Exit(initbox.ExecMain(os.Args[2:]))
 	case "__oomexec":
 		os.Exit(initbox.OOMExecMain(os.Args[2:]))
+	case "__fcjail":
+		os.Exit(initbox.FCJailMain(os.Args[2:]))
 	case "__probe":
 		os.Exit(initbox.ProbeMain(os.Args[2:]))
 	case "__fcinit":

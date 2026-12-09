@@ -167,8 +167,9 @@ func doctorLinux(c *checker, root bool, state string) []string {
 	}
 
 	fcUsable := doctorFirecracker(c, root, rfs, state)
+	doctorDaemonUser(c, rfs)
 	if !root {
-		c.warn("isolation", "gVisor and Firecracker need root; without root tsbox uses the dev driver")
+		c.warn("isolation", "checked as root only (sudo tsbox doctor); tsboxd itself runs them without root as the user tsbox")
 		return nil
 	}
 	var usable []string
@@ -185,6 +186,20 @@ func doctorLinux(c *checker, root bool, state string) []string {
 		usable = append(usable, "firecracker")
 	}
 	return usable
+}
+
+// doctorDaemonUser checks, when the systemd unit runs tsboxd as the user tsbox, what that user needs for
+// isolated boxes (setup_user_linux.go).
+func doctorDaemonUser(c *checker, rfs string) {
+	unit, err := os.ReadFile("/etc/systemd/system/tsboxd.service")
+	if err != nil || !strings.Contains(string(unit), "\nUser=tsbox\n") {
+		return
+	}
+	if p := daemonUserProblems(rfs); len(p) > 0 {
+		c.warn("tsboxd user", strings.Join(p, "; ")+" (sudo tsbox setup)")
+		return
+	}
+	c.ok("tsboxd user", "tsbox, without root (runsc --rootless; Firecracker VMMs in user-namespace jails, own UID per VM)")
 }
 
 // doctorFirecracker checks the optional firecracker driver (binary, guest kernel, e2fsprogs, KVM).
@@ -298,32 +313,52 @@ After=local-fs.target
 
 [Service]
 %sExecStart=%s daemon --system
+# tsboxd runs without root (docs/rootless-daemon.md): runsc with --rootless, every Firecracker VMM in a
+# jail of user namespaces with a UID of its own (newuidmap, subordinate IDs of the user tsbox). Group tsbox:
+# the socket in /run/tsbox belongs to the clients' group.
+User=tsbox
+Group=tsbox
+RuntimeDirectory=tsbox
+RuntimeDirectoryMode=0750
+# Boxes and VMs get cgroups below the service's own; systemd hands that subtree to tsboxd.
+Delegate=yes
 Restart=on-failure
 KillMode=mixed
 # When the host runs out of memory, the kernel hits boxes first (oom_score_adj 500), not tsboxd.
 OOMScoreAdjust=-500
 TimeoutStopSec=30
-# Hardening of tsboxd itself (it runs as root and reads untrusted input). Only what runsc, firecracker,
-# the jailer, mkfs.ext4 and the cgroup handling do not need: /usr, /boot and /etc read-only, no kernel
-# modules, kernel log, clock, realtime scheduling or setuid/setgid files. Not set on purpose: PrivateTmp
-# (script paths in /tmp must stay visible), ProtectHome (Deno's cache), ProtectControlGroups (box cgroups),
-# PrivateDevices (/dev/kvm), UMask (images and kernels must stay readable for jailed VMMs).
-NoNewPrivileges=yes
-ProtectSystem=full
+# Hardening (tsboxd reads untrusted input). Writable only /var/lib/tsbox, /run/tsbox and /tmp, /home read-only
+# (tsboxd reads the clients' scripts, SDKs and file: secrets with the rights of the user tsbox); of the
+# devices only /dev/kvm; no kernel modules, kernel log, clock, realtime scheduling, setuid/setgid files,
+# SysV IPC or other users' processes. Not set on purpose: PrivateTmp (scripts in /tmp must stay visible),
+# NoNewPrivileges (newuidmap/newgidmap are setuid root), RestrictNamespaces (systemd then refuses clone3,
+# which starts boxes into their cgroups),
+# ProtectControlGroups (box cgroups), PrivateDevices (/dev/kvm), ProcSubset (runsc reads /proc/meminfo),
+# MemoryDenyWriteExecute (Deno's JIT), UMask (images and kernels must stay readable for the VMMs' UIDs).
+ProtectSystem=strict
+ReadWritePaths=/var/lib/tsbox /tmp /var/tmp
+ProtectHome=read-only
+PrivateIPC=yes
+RemoveIPC=yes
+ProtectProc=invisible
+DevicePolicy=closed
+DeviceAllow=/dev/kvm rw
 ProtectKernelModules=yes
 ProtectKernelLogs=yes
+ProtectKernelTunables=yes
 ProtectClock=yes
+ProtectHostname=yes
 RestrictRealtime=yes
 RestrictSUIDSGID=yes
 LockPersonality=yes
 SystemCallArchitectures=native
-ProtectKernelTunables=yes
-ProtectHostname=yes
+SystemCallFilter=~@clock @cpu-emulation @module @obsolete @raw-io @reboot @swap
+SystemCallErrorNumber=EPERM
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK AF_VSOCK
-# Capabilities tsboxd, runsc, firecracker and the jailer never need. A deny list on purpose: runsc hands
-# capabilities of its own choosing to its gofer and sandbox processes, and an allow list without one of
-# them made its exec fail ("cannot create gofer process: operation not permitted").
-CapabilityBoundingSet=~CAP_SYS_MODULE CAP_SYS_RAWIO CAP_SYS_BOOT CAP_SYS_TIME CAP_WAKE_ALARM CAP_BLOCK_SUSPEND CAP_MAC_ADMIN CAP_MAC_OVERRIDE CAP_AUDIT_CONTROL CAP_AUDIT_READ CAP_SYSLOG CAP_LINUX_IMMUTABLE CAP_SYS_PACCT CAP_SYS_TTY_CONFIG CAP_LEASE
+# tsboxd itself has no capabilities. The bounding set limits what runsc and the VMM jails may hold in their
+# own user namespaces: mounts, the UID switch, chroot, file ownership; systrap needs ptrace.
+CapabilityBoundingSet=CAP_SYS_ADMIN CAP_SETUID CAP_SETGID CAP_SETPCAP CAP_SYS_CHROOT CAP_SYS_PTRACE CAP_CHOWN CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH CAP_FOWNER CAP_FSETID
+AmbientCapabilities=
 
 [Install]
 WantedBy=multi-user.target
@@ -352,7 +387,7 @@ func setupCmd(args []string) int {
 		fmt.Fprintln(os.Stderr, "tsbox setup: please run as root (sudo)")
 		return 1
 	}
-	step := func(desc string, cmd ...string) error {
+	step := stepFunc(func(desc string, cmd ...string) error {
 		fmt.Println("==", desc)
 		if len(cmd) == 0 {
 			return nil
@@ -364,7 +399,7 @@ func setupCmd(args []string) int {
 		x := exec.Command(cmd[0], cmd[1:]...)
 		x.Stdout, x.Stderr = os.Stdout, os.Stderr
 		return x.Run()
-	}
+	})
 	fail := func(err error) int {
 		fmt.Fprintln(os.Stderr, "tsbox setup:", err)
 		return 1
@@ -405,50 +440,8 @@ func setupCmd(args []string) int {
 	if !*noSystemd {
 		if _, err := os.Stat("/run/systemd/system"); err != nil {
 			fmt.Println("== systemd is not running: unit skipped. Start the daemon manually: tsbox daemon --system")
-		} else {
-			exe, err := os.Executable()
-			if err != nil {
-				return fail(err)
-			}
-			if exe, err = filepath.EvalSymlinks(exe); err != nil {
-				return fail(err)
-			}
-			// Settings from the environment that the daemon needs as well (setup used them above).
-			var env string
-			for _, k := range []string{"TSBOX_ROOTFS", "TSBOX_PROFILES"} {
-				if v := os.Getenv(k); v != "" {
-					env += fmt.Sprintf("Environment=%s=%s\n", k, v)
-				}
-			}
-			unit := fmt.Sprintf(systemdUnit, env, exe)
-			const unitPath = "/etc/systemd/system/tsboxd.service"
-			old, _ := os.ReadFile(unitPath)
-			switch {
-			case string(old) == unit:
-				fmt.Println("== systemd unit up to date:", unitPath)
-			case old != nil && !*force:
-				fmt.Printf("== %s exists and differs (ExecStart=%s daemon --system would be written); kept, use --force to replace it\n", unitPath, exe)
-			default:
-				if !strings.HasPrefix(exe, "/usr/") && !strings.HasPrefix(exe, "/opt/") {
-					fmt.Printf("   note: the unit runs %s; install the binary first if this is a temporary copy (e.g. install -m 755 tsbox /usr/local/bin/)\n", exe)
-				}
-				_ = step("write the systemd unit: " + unitPath + " (ExecStart=" + exe + " daemon --system)")
-				if !*dry {
-					if err := os.WriteFile(unitPath, []byte(unit), 0o644); err != nil {
-						return fail(err)
-					}
-				}
-				if err := step("reload systemd", "systemctl", "daemon-reload"); err != nil {
-					return fail(err)
-				}
-				if err := step("enable tsboxd", "systemctl", "enable", "tsboxd"); err != nil {
-					return fail(err)
-				}
-				// restart, not start: a running daemon would keep the old binary and settings.
-				if err := step("(re)start tsboxd", "systemctl", "restart", "tsboxd"); err != nil {
-					return fail(err)
-				}
-			}
+		} else if err := installUnit(step, *dry, *force, rfs); err != nil {
+			return fail(err)
 		}
 	}
 	fmt.Println("\nGrant users access (as with docker): usermod -aG tsbox <user>")
@@ -457,4 +450,61 @@ func setupCmd(args []string) int {
 	}
 	fmt.Println()
 	return doctorCmd(nil)
+}
+
+// installUnit writes the systemd unit (tsboxd as the user tsbox, docs/rootless-daemon.md), prepares the user
+// and the state directory and (re)starts tsboxd. An existing unit that differs is kept without force.
+func installUnit(step stepFunc, dry, force bool, rfs string) error {
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	if exe, err = filepath.EvalSymlinks(exe); err != nil {
+		return err
+	}
+	// Settings from the environment that the daemon needs as well (setup used them above).
+	var env string
+	for _, k := range []string{"TSBOX_ROOTFS", "TSBOX_PROFILES"} {
+		if v := os.Getenv(k); v != "" {
+			env += fmt.Sprintf("Environment=%s=%s\n", k, v)
+		}
+	}
+	unit := fmt.Sprintf(systemdUnit, env, exe)
+	const unitPath = "/etc/systemd/system/tsboxd.service"
+	old, _ := os.ReadFile(unitPath)
+	if old != nil && string(old) != unit && !force {
+		fmt.Printf("== %s exists and differs (ExecStart=%s daemon --system as the user tsbox would be written); kept, use --force to replace it\n", unitPath, exe)
+		return nil
+	}
+	if err := setupDaemonUser(step, dry, exe); err != nil {
+		return err
+	}
+	if string(old) == unit {
+		fmt.Println("== systemd unit up to date:", unitPath)
+		return prepareState(step, dry, rfs)
+	}
+	if !strings.HasPrefix(exe, "/usr/") && !strings.HasPrefix(exe, "/opt/") {
+		fmt.Printf("   note: the unit runs %s; install the binary first if this is a temporary copy (e.g. install -m 755 tsbox /usr/local/bin/)\n", exe)
+	}
+	if old != nil {
+		// The old daemon may run as root: stopped first, it creates no more files the user tsbox cannot use.
+		_ = step("stop tsboxd", "systemctl", "stop", "tsboxd")
+	}
+	if err := prepareState(step, dry, rfs); err != nil {
+		return err
+	}
+	_ = step("write the systemd unit: " + unitPath + " (ExecStart=" + exe + " daemon --system, user tsbox)")
+	if !dry {
+		if err := os.WriteFile(unitPath, []byte(unit), 0o644); err != nil {
+			return err
+		}
+	}
+	if err := step("reload systemd", "systemctl", "daemon-reload"); err != nil {
+		return err
+	}
+	if err := step("enable tsboxd", "systemctl", "enable", "tsboxd"); err != nil {
+		return err
+	}
+	// restart, not start: a running daemon would keep the old binary and settings.
+	return step("(re)start tsboxd", "systemctl", "restart", "tsboxd")
 }

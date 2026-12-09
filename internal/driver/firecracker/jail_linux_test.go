@@ -3,8 +3,11 @@
 package firecracker
 
 import (
+	"bufio"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -24,7 +27,7 @@ func TestJailKernelConcurrent(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if _, err := d.jailKernel(); err != nil {
+			if _, err := d.cachedCopy(kernel, "kernels", ".vmlinux", 0o644); err != nil {
 				errs <- err
 			}
 		}()
@@ -34,7 +37,7 @@ func TestJailKernelConcurrent(t *testing.T) {
 	for err := range errs {
 		t.Error(err)
 	}
-	p, err := d.jailKernel()
+	p, err := d.cachedCopy(kernel, "kernels", ".vmlinux", 0o644)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,5 +51,29 @@ func TestJailKernelConcurrent(t *testing.T) {
 	left, _ := filepath.Glob(filepath.Join(filepath.Dir(p), "*.tmp"))
 	if len(left) > 0 {
 		t.Fatalf("temporary files left: %v", left)
+	}
+}
+
+func TestSubIDs(t *testing.T) {
+	in := "other:100000:65536\ntsbox:63000:1000\n993:5000:10\ntsbox:992:1\nbroken\ntsbox:x:1\n"
+	got := parseSubIDs(bufio.NewScanner(strings.NewReader(in)), "tsbox", "993")
+	want := []idRange{{63000, 1000}, {5000, 10}, {992, 1}}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("parseSubIDs = %v, want %v", got, want)
+	}
+}
+
+// The mappings: UID/GID 0 are the daemon's (for __fcjail's setup only), 1 the VM's; GID 2 is the KVM group.
+func TestUserNSMaps(t *testing.T) {
+	ns := &userNS{own: 993, ownGID: 985, uid: 63000, gid: 63000, slots: 1000, kvmGID: 992}
+	if got := strings.Join(ns.uidMap(4242, 7), " "); got != "4242 0 993 1 1 63007 1" {
+		t.Errorf("uidMap = %s", got)
+	}
+	if got := strings.Join(ns.gidMap(4242, 7), " "); got != "4242 0 985 1 1 63007 1 2 992 1" {
+		t.Errorf("gidMap = %s", got)
+	}
+	ns.kvmGID = -1
+	if got := strings.Join(ns.gidMap(4242, 7), " "); got != "4242 0 985 1 1 63007 1" {
+		t.Errorf("gidMap without KVM group = %s", got)
 	}
 }

@@ -31,7 +31,7 @@ func ociSpec(cfg Config, s driver.Spec, initDir string) map[string]any {
 		{"destination": dirArtifacts, "type": "bind", "source": s.ArtifactsDir, "options": []string{"rbind", "ro", "nosuid", "nodev", "noexec"}},
 		{"destination": dirInit, "type": "bind", "source": initDir, "options": []string{"rbind", "ro", "nosuid", "nodev"}},
 	}
-	return map[string]any{
+	return rootlessSpec(cfg, map[string]any{
 		"ociVersion": "1.0.2",
 		"process": map[string]any{
 			"terminal": false,
@@ -64,7 +64,18 @@ func ociSpec(cfg Config, s driver.Spec, initDir string) map[string]any {
 				"pids":   map[string]any{"limit": s.Limits.PIDs},
 			},
 		},
+	})
+}
+
+// rootlessSpec removes cgroupsPath and resources when runsc runs rootless: it would ignore them, the daemon
+// creates the cgroup with the same limits itself (rootlessCgroup).
+func rootlessSpec(cfg Config, spec map[string]any) map[string]any {
+	if cfg.rootless {
+		linux := spec["linux"].(map[string]any)
+		delete(linux, "cgroupsPath")
+		delete(linux, "resources")
 	}
+	return spec
 }
 
 // initArgs is the command line of init in the sandbox.

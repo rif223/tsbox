@@ -1,7 +1,8 @@
 #!/bin/bash
 # Checks the hardened systemd unit of "tsbox setup" on a real Linux host (issue #8): installs the unit,
-# restarts tsboxd under systemd and runs a box with every isolating driver that is set up, plus a build and
-# the dev-driver refusal of the system daemon. Run as root on a test machine (it replaces the unit):
+# restarts tsboxd under systemd as the user tsbox (no root, docs/rootless-daemon.md) and runs a box with
+# every isolating driver that is set up (no process of a box may run as root), plus a build and the
+# dev-driver refusal of the system daemon. Run as root on a test machine (it replaces the unit):
 #   sudo bash scripts/test-systemd-unit.sh            # uses tsbox from PATH
 #   sudo TSBOX=./tsbox bash scripts/test-systemd-unit.sh
 #   sudo REQUIRE="gvisor firecracker" bash scripts/test-systemd-unit.sh   # fail instead of skipping these
@@ -13,6 +14,12 @@ cd "$(dirname "$0")/.." || exit 2
 # Talk to the systemd-managed daemon only, never to an autostarted user daemon.
 export TSBOX_HOST="${TSBOX_HOST:-unix:///run/tsbox/tsboxd.sock}" TSBOX_NO_AUTOSTART=1
 fail=0
+# tsboxd reads scripts with the rights of the user tsbox: the scripts go to a directory it may read (the
+# checkout may live in a home directory it cannot enter).
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+chmod 0755 "$tmp"
+cp examples/hello.ts "$tmp/hello.ts"
 check() { if "$@"; then echo "ok   $*"; else echo "FAIL $*"; fail=1; fi; }
 
 echo "== install the unit"
@@ -20,12 +27,23 @@ echo "== install the unit"
 systemctl restart tsboxd
 sleep 2
 check systemctl is-active --quiet tsboxd
-for p in NoNewPrivileges ProtectSystem ProtectKernelModules ProtectKernelLogs ProtectClock RestrictRealtime \
-  RestrictSUIDSGID LockPersonality SystemCallArchitectures ProtectKernelTunables ProtectHostname \
+pid="$(systemctl show -p MainPID --value tsboxd)"
+user="$(ps -o user= -p "$pid" | tr -d ' ')"
+echo "     tsboxd runs as: $user"
+check test "$user" = tsbox
+for p in User Delegate ProtectSystem PrivateTmp ProtectHome ProtectProc DevicePolicy SystemCallFilter \
   RestrictAddressFamilies CapabilityBoundingSet; do
-  echo "     $(systemctl show tsboxd -p "$p")"
+  echo "     $(systemctl show tsboxd -p "$p" | cut -c1-150)"
 done
 systemd-analyze security tsboxd 2>/dev/null | tail -n 1
+
+# rootuids lists the host UIDs of the box processes of the daemon that are 0 (sentry, gofer, VMM).
+rootuids() {
+  local cg
+  cg="/sys/fs/cgroup$(sed -n 's/^0:://p' "/proc/$pid/cgroup" | sed 's#/daemon$##')"
+  find "$cg" -mindepth 2 -name cgroup.procs -not -path "*/daemon/*" -exec cat {} + 2>/dev/null |
+    while read -r p; do ps -o uid=,comm= -p "$p"; done | awk '$1 == 0'
+}
 
 doctor="$("$TSBOX" doctor 2>/dev/null)"
 for drv in gvisor firecracker; do
@@ -33,8 +51,16 @@ for drv in gvisor firecracker; do
   [ "$drv" = firecracker ] && label=Firecracker
   if grep -q "isolation.*$label usable" <<<"$doctor"; then
     echo "== $drv: build and run"
-    check "$TSBOX" run --driver "$drv" --name "unit-test-$drv" examples/hello.ts
+    check "$TSBOX" run --driver "$drv" --name "unit-test-$drv" "$tmp/hello.ts"
     "$TSBOX" rm -f "unit-test-$drv" >/dev/null 2>&1
+    echo "== $drv: no box process runs as root"
+    printf 'await new Promise((r) => setTimeout(r, 15000));\n' >"$tmp/wait.ts"
+    "$TSBOX" run --driver "$drv" --name "unit-wait-$drv" "$tmp/wait.ts" >/dev/null 2>&1 &
+    sleep 8
+    root="$(rootuids)"
+    if [ -z "$root" ]; then echo "ok   no root process in the box cgroups"; else echo "FAIL root processes: $root"; fail=1; fi
+    wait
+    "$TSBOX" rm -f "unit-wait-$drv" >/dev/null 2>&1
   elif grep -qw "$drv" <<<"${REQUIRE:-}"; then
     echo "FAIL $drv is required but not usable:"; grep -E "isolation|$label|fc |e2fsprogs|KVM" <<<"$doctor"; fail=1
   else
@@ -43,12 +69,18 @@ for drv in gvisor firecracker; do
 done
 
 echo "== the system daemon refuses the dev driver"
-if "$TSBOX" run --driver dev --name unit-test-dev examples/hello.ts >/dev/null 2>&1; then
+if "$TSBOX" run --driver dev --name unit-test-dev "$tmp/hello.ts" >/dev/null 2>&1; then
   echo "FAIL dev driver was accepted"; fail=1
 else
   echo "ok   dev driver refused"
 fi
 "$TSBOX" rm -f unit-test-dev >/dev/null 2>&1
+
+echo "== a script tsbox may not read is refused with a hint"
+mkdir -m 0700 "$tmp/private" && cp examples/hello.ts "$tmp/private/"
+out="$("$TSBOX" run --driver gvisor --name unit-test-private "$tmp/private/hello.ts" 2>&1)"
+if grep -q "reads scripts with its rights" <<<"$out"; then echo "ok   refused: ${out:0:100}…"; else echo "FAIL $out"; fail=1; fi
+"$TSBOX" rm -f unit-test-private >/dev/null 2>&1
 
 echo "== tsboxd log (warnings and errors)"
 journalctl -u tsboxd --since "-5 min" --no-pager | grep -Ei "warn|error|denied|read-only" | tail -n 20

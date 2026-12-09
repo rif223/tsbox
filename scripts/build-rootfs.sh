@@ -39,6 +39,11 @@ install -m 0755 "$DENO" "$OUT/usr/local/bin/deno"
 # Empty mount targets (gVisor creates missing ones; existing directories avoid surprises).
 mkdir -p "$OUT/artifacts" "$OUT/.tsbox"
 chmod 0755 "$OUT" "$OUT/artifacts" "$OUT/.tsbox"
+# tsboxd runs as the user tsbox and builds Firecracker images from the rootfs (mkfs.ext4 -d reads every
+# file): remove the few files only root may read (shadow, gshadow, lock files, ldconfig cache; nothing in a
+# box needs them) and open directories such as /root for reading.
+find "$OUT" -xdev -type f ! -perm -o=r -delete
+find "$OUT" -xdev -type d ! -perm -o=rx -exec chmod o+rx {} +
 if [ "$PROFILE" = default ]; then
   echo "== done: $OUT ($(du -sh "$OUT" | cut -f1)). Usage: TSBOX_ROOTFS=$OUT or the default path /var/lib/tsbox/rootfs"
 else

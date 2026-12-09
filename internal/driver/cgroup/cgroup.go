@@ -9,9 +9,11 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -28,6 +30,19 @@ func InstanceParent(stateDir string) string {
 	}
 	sum := sha256.Sum256([]byte(filepath.Clean(stateDir)))
 	return "/tsbox/" + hex.EncodeToString(sum[:4])
+}
+
+// DefaultParent is the default cgroup parent of a driver: InstanceParent below the hierarchy's root for
+// root, below the cgroup systemd delegated to the daemon otherwise (Delegated).
+func DefaultParent(stateDir string) (string, error) {
+	if os.Geteuid() == 0 {
+		return InstanceParent(stateDir), nil
+	}
+	base, err := Delegated()
+	if err != nil {
+		return "", err
+	}
+	return path.Join(base, InstanceParent(stateDir)), nil
 }
 
 // RemoveParent removes the parent (relative to Root) if it is empty; a parent with box cgroups stays.
@@ -57,6 +72,99 @@ func EnsureParent(parent string) error {
 		enable(dir)
 	}
 	return nil
+}
+
+// Create creates the cgroup dir (a leftover of an earlier run is removed first), sets its limits (Limits)
+// and returns it opened, for exec.Cmd's CgroupFD: a process started into it takes all its children along.
+func Create(dir string, memoryBytes int64, cpuCores float64, pids int) (*os.File, error) {
+	_ = os.Remove(dir)
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		return nil, fmt.Errorf("cgroup: %w", err)
+	}
+	if err := Limits(dir, memoryBytes, cpuCores, pids); err != nil {
+		return nil, err
+	}
+	return os.Open(dir)
+}
+
+// Remove removes the cgroup dir; it waits up to a second for its last processes to leave it.
+func Remove(dir string) {
+	for i := 0; i < 50; i++ {
+		if err := os.Remove(dir); err == nil || os.IsNotExist(err) {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// DaemonLeaf is the child cgroup an unprivileged daemon moves itself into (Delegated).
+const DaemonLeaf = "daemon"
+
+var delegation struct {
+	once sync.Once
+	base string
+	err  error
+}
+
+// Delegated returns the cgroup (relative to Root) that systemd delegated to this unprivileged process
+// (Delegate=yes in the unit); the box cgroups go below it. cgroup v2 enables controllers for the children
+// of a cgroup only while it has no processes of its own, so the process first moves itself into
+// <base>/daemon (what DelegateSubgroup=daemon does on systemd >= 254). A cgroup that holds other processes
+// as well (the scope of a login shell) is never used.
+func Delegated() (string, error) {
+	delegation.once.Do(func() {
+		delegation.base, delegation.err = delegate("/proc/self/cgroup", Root, os.Getpid())
+	})
+	return delegation.base, delegation.err
+}
+
+func delegate(procFile, root string, pid int) (string, error) {
+	b, err := os.ReadFile(procFile)
+	if err != nil {
+		return "", fmt.Errorf("cgroup: %w", err)
+	}
+	own := ""
+	for _, line := range strings.Split(string(b), "\n") {
+		if p, ok := strings.CutPrefix(strings.TrimSpace(line), "0::"); ok {
+			own = path.Clean(p)
+		}
+	}
+	if own == "" || own == "/" || own == "." {
+		return "", errors.New("cgroup: this process has no cgroup v2 of its own")
+	}
+	if path.Base(own) == DaemonLeaf && writable(filepath.Join(root, path.Dir(own))) {
+		return path.Dir(own), nil
+	}
+	dir := filepath.Join(root, own)
+	if !writable(dir) {
+		return "", fmt.Errorf("cgroup %s is not delegated to this user: run tsboxd as the systemd service of \"tsbox setup\" (Delegate=yes) or as root", own)
+	}
+	procs, err := os.ReadFile(filepath.Join(dir, "cgroup.procs"))
+	if err != nil {
+		return "", fmt.Errorf("cgroup: %w", err)
+	}
+	if ps := strings.Fields(string(procs)); len(ps) > 1 || len(ps) == 1 && ps[0] != strconv.Itoa(pid) {
+		return "", fmt.Errorf("cgroup %s holds other processes as well; tsboxd needs a cgroup of its own (systemd Delegate=yes)", own)
+	}
+	if err := os.Mkdir(filepath.Join(dir, DaemonLeaf), 0o755); err != nil && !os.IsExist(err) {
+		return "", fmt.Errorf("cgroup: %w", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, DaemonLeaf, "cgroup.procs"), []byte(strconv.Itoa(pid)), 0); err != nil {
+		return "", fmt.Errorf("cgroup: moving tsboxd to %s/%s: %w", own, DaemonLeaf, err)
+	}
+	return own, nil
+}
+
+// writable reports whether this process may create child cgroups in dir and move processes into them.
+func writable(dir string) bool {
+	for _, f := range []string{"cgroup.procs", "cgroup.subtree_control"} {
+		fh, err := os.OpenFile(filepath.Join(dir, f), os.O_WRONLY, 0)
+		if err != nil {
+			return false
+		}
+		fh.Close()
+	}
+	return true
 }
 
 // Stats are the raw values of a cgroup.

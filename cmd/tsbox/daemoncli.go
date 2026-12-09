@@ -34,7 +34,7 @@ func daemonCmd(args []string) int {
 		return daemonStart(args[1:])
 	}
 	fs := flag.NewFlagSet("daemon", flag.ContinueOnError)
-	system := fs.Bool("system", false, "system daemon (Linux, root): socket "+client.SystemSocket+" for the group --group")
+	system := fs.Bool("system", false, "system daemon (Linux; as the user tsbox of \"tsbox setup\" or root): socket "+client.SystemSocket+" for the group --group, state "+tsbox.SystemStateDir)
 	socket := fs.String("socket", "", "path of the socket (default: system or user socket)")
 	group := fs.String("group", "tsbox", "group with access to the system socket (corresponds to the docker group)")
 	allowDev := fs.Bool("allow-dev-driver", false, "system daemon: allow the dev driver (its boxes run as root WITHOUT isolation)")
@@ -68,11 +68,12 @@ func daemonCmd(args []string) int {
 		fmt.Fprintln(os.Stderr, "tsbox daemon: --system exists only on Linux")
 		return 2
 	}
-	if *system && os.Geteuid() != 0 {
-		fmt.Fprintln(os.Stderr, "tsbox daemon: --system needs root")
-		return 2
+	state := tsbox.DefaultStateDir()
+	if *system && os.Getenv("TSBOX_STATE") == "" {
+		// Also without root (the systemd unit runs tsboxd as the user tsbox): never the user's state.
+		state = tsbox.SystemStateDir
 	}
-	cfg := daemon.Config{StateDir: tsbox.DefaultStateDir(), Socket: *socket, System: *system, AllowDevDriver: *allowDev, Group: *group,
+	cfg := daemon.Config{StateDir: state, Socket: *socket, System: *system, AllowDevDriver: *allowDev, Group: *group,
 		Idle: *idle, Autostarted: *auto,
 		Logger: slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))}
 	if cfg.Socket == "" {

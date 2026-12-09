@@ -97,3 +97,44 @@ func TestInstanceParent(t *testing.T) {
 		t.Fatalf("%q %q", a, b)
 	}
 }
+
+func TestDelegate(t *testing.T) {
+	root := t.TempDir()
+	svc := filepath.Join(root, "system.slice", "tsboxd.service")
+	if err := os.MkdirAll(svc, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFiles(t, svc, map[string]string{"cgroup.procs": "42\n", "cgroup.subtree_control": ""})
+	// The kernel creates cgroup.procs on mkdir; here daemon/ exists already, which delegate accepts.
+	if err := os.Mkdir(filepath.Join(svc, DaemonLeaf), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFiles(t, filepath.Join(svc, DaemonLeaf), map[string]string{"cgroup.procs": ""})
+	proc := filepath.Join(t.TempDir(), "cgroup")
+	writeFiles(t, filepath.Dir(proc), map[string]string{"cgroup": "0::/system.slice/tsboxd.service\n"})
+
+	// The daemon still lives in the delegated cgroup itself: it moves into daemon/.
+	base, err := delegate(proc, root, 42)
+	if err != nil || base != "/system.slice/tsboxd.service" {
+		t.Fatalf("delegate = %q, %v", base, err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(svc, DaemonLeaf, "cgroup.procs")); string(b) != "42" {
+		t.Fatalf("daemon/cgroup.procs = %q, want 42", b)
+	}
+	// Already in daemon/ (DelegateSubgroup=daemon or a second call).
+	writeFiles(t, filepath.Dir(proc), map[string]string{"cgroup": "0::/system.slice/tsboxd.service/daemon\n"})
+	if base, err := delegate(proc, root, 42); err != nil || base != "/system.slice/tsboxd.service" {
+		t.Fatalf("delegate from daemon/ = %q, %v", base, err)
+	}
+	// A cgroup shared with other processes (a login shell's scope) is never taken over.
+	writeFiles(t, filepath.Dir(proc), map[string]string{"cgroup": "0::/system.slice/tsboxd.service\n"})
+	writeFiles(t, svc, map[string]string{"cgroup.procs": "42\n77\n"})
+	if _, err := delegate(proc, root, 42); err == nil {
+		t.Fatal("a cgroup with other processes was used")
+	}
+	// Not delegated: no writable cgroup files.
+	writeFiles(t, filepath.Dir(proc), map[string]string{"cgroup": "0::/user.slice\n"})
+	if _, err := delegate(proc, root, 42); err == nil {
+		t.Fatal("a cgroup without delegation was used")
+	}
+}

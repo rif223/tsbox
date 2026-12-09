@@ -18,3 +18,9 @@ func OOMExecMain([]string) int {
 	fmt.Fprintln(os.Stderr, "tsbox __oomexec: Linux only")
 	return 2
 }
+
+// FCJailMain exists only on Linux (Firecracker driver without root).
+func FCJailMain([]string) int {
+	fmt.Fprintln(os.Stderr, "tsbox __fcjail: Linux only")
+	return 2
+}

@@ -13,7 +13,9 @@ import (
 )
 
 // listen opens the socket. User daemon: directory 0700, socket 0600. System daemon: directory 0750 and
-// socket 0660 for root and the group (default "tsbox"); access corresponds to the "docker" group.
+// socket 0660 for the daemon's user (tsbox from "tsbox setup", or root) and the group (default "tsbox");
+// access corresponds to the "docker" group. Without root the daemon must belong to the group: the unit runs
+// it with Group=tsbox, and systemd creates the directory for it (RuntimeDirectory=tsbox).
 func listen(cfg Config) (net.Listener, error) {
 	dir := filepath.Dir(cfg.Socket)
 	dirMode, sockMode := os.FileMode(0o700), os.FileMode(0o600)
@@ -40,7 +42,7 @@ func listen(cfg Config) (net.Listener, error) {
 		return nil, err
 	}
 	if gid >= 0 {
-		if err := os.Chown(dir, 0, gid); err != nil {
+		if err := os.Chown(dir, -1, gid); err != nil {
 			return nil, err
 		}
 	}
@@ -60,7 +62,7 @@ func listen(cfg Config) (net.Listener, error) {
 		return nil, err
 	}
 	if gid >= 0 {
-		if err := os.Chown(cfg.Socket, 0, gid); err != nil {
+		if err := os.Chown(cfg.Socket, -1, gid); err != nil {
 			ln.Close()
 			return nil, err
 		}

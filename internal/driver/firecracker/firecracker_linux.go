@@ -56,8 +56,8 @@ type Config struct {
 	Kernel       string // guest kernel (uncompressed vmlinux with virtio, vsock, ext4, cgroup v2)
 	RootFS       string // rootfs directory of the profile "default" (with /usr/local/bin/deno)
 	StateDir     string // images, VM directories, build cache
-	CgroupParent string // default /tsbox/<hash of StateDir> (cgroup.InstanceParent)
-	Jailer       string // opt-in: the jailer binary; "" = without jailer (jail_linux.go)
+	CgroupParent string // default cgroup.DefaultParent: /tsbox/<hash of StateDir>, below the delegated cgroup without root
+	Jailer       string // as root: the jailer binary; "" = without jailer (jail_linux.go). Without root: ignored, the user-namespace jail is always used
 	JailUID      int    // first UID/GID of the jailed VMMs (default 63000, 1000 slots)
 }
 
@@ -67,9 +67,11 @@ type Driver struct {
 	images imageCache
 	init   string // tsbox binary for build VMs (SetInit)
 	jails  jailState
+	userns *userNS // without root: the user-namespace jail (userns_linux.go)
 }
 
-// New checks the prerequisites: root, /dev/kvm, firecracker, kernel, mkfs.ext4/debugfs and the rootfs.
+// New checks the prerequisites: /dev/kvm, firecracker, kernel, mkfs.ext4/debugfs, the rootfs and, without
+// root, a delegated cgroup and what the user-namespace jail needs.
 func New(cfg Config) (*Driver, error) {
 	if cfg.Firecracker == "" {
 		cfg.Firecracker = "firecracker"
@@ -77,17 +79,25 @@ func New(cfg Config) (*Driver, error) {
 	if cfg.RootFS == "" || cfg.StateDir == "" {
 		return nil, errors.New("firecracker: RootFS and StateDir are required")
 	}
-	if cfg.CgroupParent == "" {
-		cfg.CgroupParent = cgroup.InstanceParent(cfg.StateDir)
-	}
 	if err := driver.CheckArch("firecracker"); err != nil {
 		return nil, err
 	}
-	if os.Geteuid() != 0 {
-		return nil, errors.New("firecracker: needs root (KVM, cgroups)")
-	}
 	if err := CheckKVM(); err != nil {
 		return nil, err
+	}
+	if cfg.CgroupParent == "" {
+		var err error
+		if cfg.CgroupParent, err = cgroup.DefaultParent(cfg.StateDir); err != nil {
+			return nil, fmt.Errorf("firecracker: without root: %w", err)
+		}
+	}
+	var ns *userNS
+	if os.Geteuid() != 0 {
+		var err error
+		if ns, err = detectUserNS(); err != nil {
+			return nil, fmt.Errorf("firecracker: without root: %w", err)
+		}
+		cfg.Jailer = "" // needs root; the user-namespace jail takes its place
 	}
 	p, err := exec.LookPath(cfg.Firecracker)
 	if err != nil {
@@ -115,7 +125,7 @@ func New(cfg Config) (*Driver, error) {
 		}
 		cfg.Jailer = p
 	}
-	return &Driver{cfg: cfg}, nil
+	return &Driver{cfg: cfg, userns: ns}, nil
 }
 
 // CheckKVM reports whether /dev/kvm is usable.
@@ -130,8 +140,11 @@ func CheckKVM() error {
 func (d *Driver) Name() string   { return "firecracker" }
 func (d *Driver) Isolated() bool { return true }
 
-// Jailed reports whether the VMMs run under the jailer.
-func (d *Driver) Jailed() bool { return d.cfg.Jailer != "" }
+// Jailed reports whether the VMMs run jailed: under the jailer (root) or in the user-namespace jail.
+func (d *Driver) Jailed() bool { return d.cfg.Jailer != "" || d.userns != nil }
+
+// Rootless reports whether the VMMs run in the user-namespace jail of an unprivileged daemon.
+func (d *Driver) Rootless() bool { return d.userns != nil }
 
 // Note warns when the VMMs run without the jailer (shown by "tsbox doctor" and in the daemon log).
 func (d *Driver) Note() string {
@@ -209,10 +222,8 @@ func (d *Driver) launch(ctx context.Context, s vmSpec) (*vm, error) {
 			return nil, err
 		}
 		v.lns[port] = ln
-		if j != nil {
-			if err := os.Chown(name, j.uid, j.uid); err != nil { // the jailed VMM connects to it
-				return nil, err
-			}
+		if err := d.jailFile(j, name, 0o666); err != nil { // the jailed VMM connects to it
+			return nil, err
 		}
 	}
 	cfg := map[string]any{
@@ -230,10 +241,8 @@ func (d *Driver) launch(ctx context.Context, s vmSpec) (*vm, error) {
 	if err := os.WriteFile(cfgPath, b, 0o600); err != nil {
 		return nil, err
 	}
-	if j != nil {
-		if err := os.Chown(cfgPath, j.uid, j.uid); err != nil {
-			return nil, err
-		}
+	if err := d.jailFile(j, cfgPath, 0o644); err != nil {
+		return nil, err
 	}
 	cg, err := v.makeCgroup(s.memory+vmmOverhead, s.cpu)
 	if err != nil {
@@ -241,12 +250,28 @@ func (d *Driver) launch(ctx context.Context, s vmSpec) (*vm, error) {
 	}
 	defer cg.Close()
 	bin, args := d.cfg.Firecracker, []string{"--no-api", "--config-file", cfgArg, "--level", "Error", "--id", s.id}
-	if j != nil {
+	switch {
+	case d.userns != nil:
+		// __fcjail sets oom_score_adj, waits for the ID mappings, pivot_roots into the chroot and execs the
+		// copy of firecracker there as the VM's UID.
+		init := s.initBin
+		if init == "" {
+			init = d.init
+		}
+		if init == "" {
+			return nil, errors.New("firecracker: no tsbox binary for the jail")
+		}
+		kvm := "0"
+		if d.userns.kvmGID >= 0 {
+			kvm = "1"
+		}
+		bin, args = init, append([]string{"__fcjail", strconv.Itoa(s.oomAdj), j.root, kvm, "--", "/firecracker"}, args...)
+	case j != nil:
 		// The jailer passes --id itself; it creates /dev/kvm in the chroot and execs firecracker as j.uid.
 		bin, args = d.cfg.Jailer, d.jailerArgs(s.id, j, []string{"--no-api", "--config-file", cfgArg, "--level", "Error"})
 	}
 	cmd := exec.Command(bin, args...)
-	if s.oomAdj != 0 && s.initBin != "" {
+	if s.oomAdj != 0 && s.initBin != "" && d.userns == nil {
 		cmd = exec.Command(s.initBin, append([]string{"__oomexec", strconv.Itoa(s.oomAdj), "--", bin}, args...)...)
 	}
 	cmd.Dir = dir
@@ -258,8 +283,31 @@ func (d *Driver) launch(ctx context.Context, s vmSpec) (*vm, error) {
 	}
 	cmd.Stdout, cmd.Stderr = out, out // serial console (guest kernel, PID 1, init's stderr) and VMM log
 	cmd.SysProcAttr = &syscall.SysProcAttr{UseCgroupFD: true, CgroupFD: int(cg.Fd()), Setsid: true}
+	var sync *os.File
+	if d.userns != nil {
+		cmd.SysProcAttr.Cloneflags = syscall.CLONE_NEWUSER | syscall.CLONE_NEWNS | syscall.CLONE_NEWPID |
+			syscall.CLONE_NEWIPC | syscall.CLONE_NEWUTS | syscall.CLONE_NEWNET
+		r, w, err := os.Pipe()
+		if err != nil {
+			return nil, err
+		}
+		defer r.Close()
+		defer w.Close()
+		cmd.ExtraFiles, sync = []*os.File{r}, w
+	}
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("starting firecracker: %w", err)
+	}
+	if sync != nil {
+		err := d.userns.mapIDs(cmd.Process.Pid, j.slot)
+		if err == nil {
+			_, err = sync.Write([]byte{1})
+		}
+		if err != nil {
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+			return nil, fmt.Errorf("firecracker jail: %w", err)
+		}
 	}
 	v.cmd = cmd
 	go func() {
@@ -286,14 +334,24 @@ func (v *vm) makeCgroup(memory int64, cpu float64) (*os.File, error) {
 	if err := cgroup.EnsureParent(v.d.cfg.CgroupParent); err != nil {
 		return nil, err
 	}
-	_ = os.Remove(v.cgDir) // leftover of an earlier run
-	if err := os.Mkdir(v.cgDir, 0o755); err != nil {
-		return nil, fmt.Errorf("firecracker: cgroup: %w", err)
+	f, err := cgroup.Create(v.cgDir, memory, cpu, 64)
+	if err != nil {
+		return nil, fmt.Errorf("firecracker: %w", err)
 	}
-	if err := cgroup.Limits(v.cgDir, memory, cpu, 64); err != nil {
-		return nil, err
+	return f, nil
+}
+
+// jailFile makes a file in the chroot usable for the jailed VMM: owned by its UID under the jailer; under
+// the user-namespace jail (the daemon cannot chown) mode perm, reachable only through the chroot, whose
+// parent directories belong to the daemon alone and which __fcjail hands to the VM's group.
+func (d *Driver) jailFile(j *jail, name string, perm os.FileMode) error {
+	switch {
+	case j == nil:
+		return nil
+	case d.userns != nil:
+		return os.Chmod(name, perm)
 	}
-	return os.Open(v.cgDir)
+	return os.Chown(name, j.uid, j.uid)
 }
 
 // accept waits for the guest's connection to port (until the VM ends or bootTimeout).
@@ -383,12 +441,7 @@ func (v *vm) cleanup() {
 		_ = os.RemoveAll(v.dir)
 	}
 	// The cgroup can only be removed once all processes have left it.
-	for i := 0; i < 50; i++ {
-		if err := os.Remove(v.cgDir); err == nil || os.IsNotExist(err) {
-			break
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+	cgroup.Remove(v.cgDir)
 }
 
 // vcpus: enough for the CPU limit and at least 2, so that a start boost has an effect.

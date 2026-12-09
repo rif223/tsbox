@@ -101,7 +101,9 @@ func Bundle(ctx context.Context, o Options, src string) (Artifact, error) {
 	if err != nil {
 		return Artifact{}, err
 	}
-	if _, err := os.Stat(src); err != nil {
+	if _, err := os.Stat(src); errors.Is(err, fs.ErrPermission) {
+		return Artifact{}, fmt.Errorf("%s: %w", src, fs.ErrPermission)
+	} else if err != nil {
 		return Artifact{}, fmt.Errorf("%s not found", src)
 	}
 	if o.NoCache || o.Toolchain == "" {

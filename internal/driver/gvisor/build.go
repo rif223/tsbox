@@ -61,7 +61,7 @@ func (d *Driver) RunBuild(ctx context.Context, inv build.Invocation) ([]byte, []
 		mounts = append(mounts, map[string]any{"destination": m.Box, "type": "bind", "source": m.Host,
 			"options": []string{"rbind", "ro", "nosuid", "nodev", "noexec"}})
 	}
-	spec := map[string]any{
+	spec := rootlessSpec(d.cfg, map[string]any{
 		"ociVersion": "1.0.2",
 		"process": map[string]any{
 			"terminal": false,
@@ -87,7 +87,7 @@ func (d *Driver) RunBuild(ctx context.Context, inv build.Invocation) ([]byte, []
 				"pids":   map[string]any{"limit": buildPIDs},
 			},
 		},
-	}
+	})
 	b, _ := json.Marshal(spec)
 	if err := os.WriteFile(filepath.Join(bundle, "config.json"), b, 0o600); err != nil {
 		return nil, nil, err
@@ -102,16 +102,25 @@ func (d *Driver) RunBuild(ctx context.Context, inv build.Invocation) ([]byte, []
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &fsutil.LimitWriter{W: &stdout, N: maxBundle}
 	cmd.Stderr = &fsutil.LimitWriter{W: &stderr, N: 1 << 20}
-	if err := cmd.Start(); err != nil {
+	cgDir := filepath.Join(cgroup.Root, d.cfg.CgroupParent, id)
+	cgDone, err := d.rootlessCgroup(cmd, cgDir, buildMemory, 1, buildPIDs)
+	if err != nil {
+		return nil, nil, fmt.Errorf("gvisor build: %w", err)
+	}
+	if d.cfg.rootless {
+		defer cgroup.Remove(cgDir)
+	}
+	err = cmd.Start()
+	cgDone()
+	if err != nil {
 		return nil, nil, err
 	}
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
-	var err error
 	select {
 	case err = <-done:
 	case <-ctx.Done():
-		_ = cgroup.Kill(filepath.Join(cgroup.Root, d.cfg.CgroupParent, id))
+		_ = cgroup.Kill(cgDir)
 		<-done
 		err = fmt.Errorf("build aborted after %v", buildTimeout)
 	}

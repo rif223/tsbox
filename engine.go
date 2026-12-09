@@ -4,13 +4,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -348,6 +351,9 @@ func selectDriver(cfg config) (driver.Driver, error) {
 // DefaultStateDir is the state directory without WithStateDir (TSBOX_STATE, otherwise system-dependent).
 func DefaultStateDir() string { return defaultStateDir() }
 
+// SystemStateDir is the state directory of the system daemon (tsbox daemon --system) and of root.
+const SystemStateDir = "/var/lib/tsbox"
+
 func defaultStateDir() string {
 	if v := os.Getenv("TSBOX_STATE"); v != "" {
 		return v
@@ -359,7 +365,7 @@ func defaultStateDir() string {
 		}
 	case "linux":
 		if os.Geteuid() == 0 {
-			return "/var/lib/tsbox"
+			return SystemStateDir
 		}
 		if v := os.Getenv("XDG_STATE_HOME"); v != "" {
 			return filepath.Join(v, "tsbox")
@@ -665,7 +671,21 @@ func (e *Engine) bundle(ctx context.Context, drv driver.Driver, entry string, im
 	o.Toolchain = e.toolchainID(ctx, deno)
 	a, err := build.Bundle(ctx, o, entry)
 	e.pruneStore(o.StoreDir) // after the build: what it just used counts as fresh
-	return a, err
+	return a, unreadableHint(err)
+}
+
+// unreadableHint explains a permission error of a build without root: tsboxd reads scripts with the rights
+// of its user (the systemd unit runs it as tsbox, docs/rootless-daemon.md).
+func unreadableHint(err error) error {
+	if err == nil || !errors.Is(err, fs.ErrPermission) || runtime.GOOS != "linux" || os.Geteuid() == 0 {
+		return err
+	}
+	name := strconv.Itoa(os.Geteuid())
+	if u, uerr := user.Current(); uerr == nil {
+		name = u.Username
+	}
+	return fmt.Errorf("%w (tsboxd runs as the user %s and reads scripts with its rights: give it read access, e.g. setfacl -m u:%s:x <each parent directory> and setfacl -R -m u:%s:rX <the script's directory>)",
+		err, name, name, name)
 }
 
 // buildSlots is the number of builds an engine runs at the same time, for isolating drivers and for the

@@ -38,10 +38,14 @@ type Config struct {
 	Runsc        string // default: runsc from PATH (sidecars in gvisor-bin/ next to it)
 	RootFS       string // read-only rootfs with /usr/local/bin/deno
 	StateDir     string // bundles, runsc state, copies of tsbox-init
-	CgroupParent string // default /tsbox/<hash of StateDir> (cgroup.InstanceParent)
+	CgroupParent string // default cgroup.DefaultParent: /tsbox/<hash of StateDir>, below the delegated cgroup without root
 	// Platform is "systrap" or "kvm". Empty: systrap, or kvm if systrap cannot start a sandbox on this host
 	// (found: WSL2 kernel 6.6) and kvm can.
 	Platform string
+
+	// rootless: tsbox runs without root, runsc with --rootless (set by New). Sentry and gofer then run as
+	// the daemon's UID instead of host UID 0, and the daemon creates the sandbox cgroups (rootlessCgroup).
+	rootless bool
 }
 
 type Driver struct {
@@ -66,9 +70,6 @@ func New(cfg Config) (*Driver, error) {
 	if cfg.RootFS == "" || cfg.StateDir == "" {
 		return nil, errors.New("gvisor: RootFS and StateDir are required")
 	}
-	if cfg.CgroupParent == "" {
-		cfg.CgroupParent = cgroup.InstanceParent(cfg.StateDir)
-	}
 	p, err := exec.LookPath(cfg.Runsc)
 	if err != nil {
 		return nil, fmt.Errorf("gvisor: runsc not found (%w). Install gVisor or use --driver dev (no isolation)", err)
@@ -77,8 +78,13 @@ func New(cfg Config) (*Driver, error) {
 	if _, err := os.Stat(filepath.Join(cfg.RootFS, "usr/local/bin/deno")); err != nil {
 		return nil, fmt.Errorf("gvisor: rootfs %s contains no /usr/local/bin/deno", cfg.RootFS)
 	}
-	if os.Geteuid() != 0 {
-		return nil, errors.New("gvisor: runsc needs root (cgroups, namespaces)")
+	// Without root runsc runs rootless: in a user namespace of its own that maps only the daemon's UID, in
+	// cgroups below the one systemd delegated to the daemon (docs/rootless-daemon.md).
+	cfg.rootless = os.Geteuid() != 0
+	if cfg.CgroupParent == "" {
+		if cfg.CgroupParent, err = cgroup.DefaultParent(cfg.StateDir); err != nil {
+			return nil, fmt.Errorf("gvisor: without root: %w", err)
+		}
 	}
 	d := &Driver{cfg: cfg}
 	if d.cfg.Platform, d.note, err = choosePlatform(cfg, auto); err != nil {
@@ -133,9 +139,12 @@ func probe(cfg Config, platform string) error {
 		defer os.RemoveAll(root)
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
+		args := []string{"--root=" + root, "--network=none", "--platform=" + platform}
+		if cfg.rootless {
+			args = append(args, "--rootless")
+		}
 		var out []byte
-		out, err = exec.CommandContext(ctx, cfg.Runsc, "--root="+root, "--network=none", "--platform="+platform,
-			"do", "/bin/true").CombinedOutput()
+		out, err = exec.CommandContext(ctx, cfg.Runsc, append(args, "do", "/bin/true")...).CombinedOutput()
 		if err != nil {
 			msg := strings.TrimSpace(string(out))
 			if i := strings.LastIndexByte(msg, '\n'); i >= 0 {
@@ -167,6 +176,9 @@ func (d *Driver) globalFlags() []string {
 		// No overlay: otherwise runsc puts a writable layer (in memory) over the rootfs, and the rootfs's /tmp
 		// would be writable for all scripts – despite root.readonly (found by the escape simulation).
 		"--overlay2=none",
+	}
+	if d.cfg.rootless {
+		flags = append(flags, "--rootless")
 	}
 	// Diagnosis only (e.g. CI): runsc writes its debug logs (one file per command and sandbox) into this
 	// directory. They can be large and contain script output; never set in production.
@@ -228,6 +240,9 @@ func (d *Driver) Start(ctx context.Context, spec driver.Spec) (driver.Box, error
 		defer cancel()
 		_ = exec.CommandContext(ctx, d.cfg.Runsc, append(d.globalFlags(), "delete", "-force", spec.ID)...).Run()
 		_ = os.RemoveAll(bundle)
+		if d.cfg.rootless {
+			cgroup.Remove(bx.cgDir)
+		}
 	}
 	// "run" without -detach: runsc lives as long as the box, stdin/stdout are the channel to init.
 	args := append(d.globalFlags(), "run", "--bundle", bundle, spec.ID)
@@ -239,7 +254,13 @@ func (d *Driver) Start(ctx context.Context, spec driver.Spec) (driver.Box, error
 		cmd = exec.Command(spec.Init, append([]string{"__oomexec", strconv.Itoa(spec.OOMScoreAdj), "--", d.cfg.Runsc}, args...)...)
 	}
 	cmd.Env = []string{"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"}
+	cgDone, err := d.rootlessCgroup(cmd, bx.cgDir, spec.Limits.MemoryBytes, spec.Limits.CPUCores, spec.Limits.PIDs)
+	if err != nil {
+		cleanup()
+		return nil, fmt.Errorf("gvisor: %w", err)
+	}
 	p, err := driver.StartProcess(cmd, spec.Stderr, cleanup)
+	cgDone()
 	if err != nil {
 		return nil, err
 	}

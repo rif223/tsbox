@@ -17,9 +17,14 @@ import (
 // contains what the VM needs: kernel and rootfs image (hard links), vm.json, the vsock sockets and the
 // device nodes the jailer creates (/dev/kvm). A VMM escape then ends up as an unprivileged user in an
 // almost empty directory instead of as root on the host.
+//
+// Without root the jailer cannot run; the daemon builds the same chroot and starts the VMM with
+// "tsbox __fcjail" in namespaces of its own instead, as a subordinate UID/GID of the daemon user
+// (userns_linux.go). The chroot then also holds a copy of the firecracker binary (the jailer copies it as
+// well) and the mount points for /dev/kvm and /dev/urandom.
 const (
-	defaultJailUID = 63000
-	jailSlots      = 1000
+	defaultJailUID = JailUID
+	jailSlots      = JailSlots
 )
 
 type jailState struct {
@@ -29,20 +34,27 @@ type jailState struct {
 
 // jail is the chroot of one VM.
 type jail struct {
-	uid  int
+	slot int
+	uid  int    // jailer: the VMM's UID and GID; user namespace: its UID (GID: userNS.gid+slot)
 	dir  string // <state>/jail/firecracker/<id> (removed afterwards)
 	root string // dir/root: the chroot
 }
 
 func (d *Driver) jailBase() string { return filepath.Join(d.cfg.StateDir, "jail") }
 
-// newJail prepares the chroot for id: hard links of kernel and image, owner the jail UID.
+// newJail prepares the chroot for id: hard links of kernel and image; for the jailer owned by the jail
+// UID, for the user-namespace jail plus the firecracker binary and the device mount points (__fcjail hands
+// the directory to the VM's group).
 func (d *Driver) newJail(id, image string) (*jail, error) {
-	uid, err := d.allocUID()
+	slot, err := d.allocSlot()
 	if err != nil {
 		return nil, err
 	}
-	j := &jail{uid: uid, dir: filepath.Join(d.jailBase(), filepath.Base(d.cfg.Firecracker), id)}
+	uid := d.jailUID() + slot
+	if d.userns != nil {
+		uid = d.userns.uid + slot
+	}
+	j := &jail{slot: slot, uid: uid, dir: filepath.Join(d.jailBase(), filepath.Base(d.cfg.Firecracker), id)}
 	j.root = filepath.Join(j.dir, "root")
 	_ = os.RemoveAll(j.dir)
 	ok := false
@@ -54,14 +66,31 @@ func (d *Driver) newJail(id, image string) (*jail, error) {
 	if err := os.MkdirAll(j.root, 0o700); err != nil {
 		return nil, err
 	}
-	if err := os.Chown(j.root, uid, uid); err != nil {
-		return nil, err
-	}
-	kernel, err := d.jailKernel()
+	kernel, err := d.cachedCopy(d.cfg.Kernel, "kernels", ".vmlinux", 0o644)
 	if err != nil {
 		return nil, err
 	}
-	for src, name := range map[string]string{kernel: "vmlinux", image: "rootfs.ext4"} {
+	links := map[string]string{kernel: "vmlinux", image: "rootfs.ext4"}
+	if d.userns == nil {
+		if err := os.Chown(j.root, uid, uid); err != nil {
+			return nil, err
+		}
+	} else {
+		fc, err := d.cachedCopy(d.cfg.Firecracker, "bin", ".firecracker", 0o755)
+		if err != nil {
+			return nil, err
+		}
+		links[fc] = "firecracker"
+		if err := os.Mkdir(filepath.Join(j.root, "dev"), 0o755); err != nil {
+			return nil, err
+		}
+		for _, dev := range jailDevices {
+			if err := os.WriteFile(filepath.Join(j.root, "dev", dev), nil, 0o600); err != nil {
+				return nil, err
+			}
+		}
+	}
+	for src, name := range links {
 		if err := linkOrCopy(src, filepath.Join(j.root, name)); err != nil {
 			return nil, fmt.Errorf("firecracker jail: %w", err)
 		}
@@ -70,14 +99,17 @@ func (d *Driver) newJail(id, image string) (*jail, error) {
 	return j, nil
 }
 
-// jailKernel is a copy of the guest kernel in the state directory, so that it can be hard-linked into the
-// chroots (the configured kernel may live on another file system).
-func (d *Driver) jailKernel() (string, error) {
-	h, err := fsutil.FileSHA256(d.cfg.Kernel)
+// jailDevices are bind-mounted into the user-namespace jail (the jailer creates the same nodes).
+var jailDevices = []string{"kvm", "urandom"}
+
+// cachedCopy is a content-addressed copy of src (guest kernel, firecracker binary) in the state directory,
+// so that it can be hard-linked into the chroots (src may live on another file system).
+func (d *Driver) cachedCopy(src, sub, suffix string, mode os.FileMode) (string, error) {
+	h, err := fsutil.FileSHA256(src)
 	if err != nil {
 		return "", err
 	}
-	dst := filepath.Join(d.cfg.StateDir, "kernels", h[:16]+".vmlinux")
+	dst := filepath.Join(d.cfg.StateDir, sub, h[:16]+suffix)
 	if _, err := os.Stat(dst); err == nil {
 		return dst, nil
 	}
@@ -92,11 +124,11 @@ func (d *Driver) jailKernel() (string, error) {
 	}
 	tmp.Close()
 	// CreateTemp makes the file 0600; the jailed VMM (an unprivileged UID) must read the hard link.
-	if err := os.Chmod(tmp.Name(), 0o644); err != nil {
+	if err := os.Chmod(tmp.Name(), mode); err != nil {
 		os.Remove(tmp.Name())
 		return "", err
 	}
-	if err := copyFile(d.cfg.Kernel, tmp.Name()); err != nil {
+	if err := copyFile(src, tmp.Name()); err != nil {
 		os.Remove(tmp.Name())
 		return "", err
 	}
@@ -107,19 +139,24 @@ func (d *Driver) jailKernel() (string, error) {
 	return dst, nil
 }
 
-func (d *Driver) allocUID() (int, error) {
+// allocSlot reserves a free slot: the VM's UID is the first jail UID plus the slot.
+func (d *Driver) allocSlot() (int, error) {
 	d.jails.mu.Lock()
 	defer d.jails.mu.Unlock()
 	if d.jails.used == nil {
 		d.jails.used = map[int]bool{}
 	}
-	for i := 0; i < jailSlots; i++ {
-		if uid := d.jailUID() + i; !d.jails.used[uid] {
-			d.jails.used[uid] = true
-			return uid, nil
+	slots := jailSlots
+	if d.userns != nil {
+		slots = d.userns.slots
+	}
+	for i := 0; i < slots; i++ {
+		if !d.jails.used[i] {
+			d.jails.used[i] = true
+			return i, nil
 		}
 	}
-	return 0, fmt.Errorf("firecracker jail: all %d UIDs from %d are in use", jailSlots, d.jailUID())
+	return 0, fmt.Errorf("firecracker jail: all %d UIDs are in use", slots)
 }
 
 func (d *Driver) jailUID() int {
@@ -132,7 +169,7 @@ func (d *Driver) jailUID() int {
 func (d *Driver) freeJail(j *jail) {
 	_ = os.RemoveAll(j.dir)
 	d.jails.mu.Lock()
-	delete(d.jails.used, j.uid)
+	delete(d.jails.used, j.slot)
 	d.jails.mu.Unlock()
 }
 

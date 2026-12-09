@@ -165,3 +165,22 @@ func TestChoosePlatform(t *testing.T) {
 		t.Fatalf("probe off: %q %v", p, err)
 	}
 }
+
+// Rootless runsc ignores cgroupsPath and resources; the daemon creates the cgroup itself (rootlessCgroup).
+func TestProfileRootless(t *testing.T) {
+	spec := driver.Spec{ID: "b1", Init: "/x/tsbox", ArtifactsDir: "/host/art", Limits: driver.Limits{MemoryBytes: 64 << 20, CPUCores: 1, PIDs: 32}}
+	linux := ociSpec(Config{RootFS: "/rootfs", CgroupParent: "/tsbox", rootless: true}, spec, "/host/init")["linux"].(map[string]any)
+	if _, ok := linux["cgroupsPath"]; ok {
+		t.Fatal("rootless spec has cgroupsPath")
+	}
+	if _, ok := linux["resources"]; ok {
+		t.Fatal("rootless spec has resources")
+	}
+	if _, ok := linux["namespaces"]; !ok {
+		t.Fatal("rootless spec lost its namespaces")
+	}
+	linux = ociSpec(Config{RootFS: "/rootfs", CgroupParent: "/tsbox"}, spec, "/host/init")["linux"].(map[string]any)
+	if linux["cgroupsPath"] != "/tsbox/b1" {
+		t.Fatalf("cgroupsPath = %v", linux["cgroupsPath"])
+	}
+}
