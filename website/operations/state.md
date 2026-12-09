@@ -5,7 +5,7 @@
 | | Default |
 |---|---|
 | `TSBOX_STATE` set | that directory |
-| Linux, root (system daemon) | `/var/lib/tsbox` |
+| Linux, system daemon (`--system`) or root | `/var/lib/tsbox` |
 | Linux, user | `$XDG_STATE_HOME/tsbox`, else `~/.local/state/tsbox` |
 | macOS | `~/Library/Application Support/tsbox` |
 | Windows | `%LOCALAPPDATA%\tsbox` |
@@ -15,8 +15,9 @@
 ```
 <state>/
   boxes/<name>/
-    tsboxd.json          specification (absolute paths, file:/env: references), desired state, last status
+    tsboxd.json          specification (build contexts, file:/env: references), desired state, last status
     logs/<script>.log    JSON lines; .log.1 after rotation at 10 MiB
+  contexts/<sha256>/     uploaded build contexts (a script's directory), content-addressed
   artifacts/sha256/<hash>.js   content-addressed build output
   kv/<storage>/v2/<script>.json|.log   @tsbox/kv data
   baseline-rss.json      measured RSS of an empty Deno per rootfs (gVisor RSS limit)
@@ -34,12 +35,14 @@
 
 - Artifacts, build cache entries and work directories unused for **7 days** are removed (checked at most once per
   hour). Boxes keep their own artifact copies, so a removed entry only costs a rebuild.
+- Build contexts no box refers to any more are removed after 15 minutes (the grace between upload and create).
 - `tsbox rm` deletes the box directory (including logs). kv data stays – it belongs to the storage area; delete
   `<state>/kv/<storage>/` by hand if you no longer need it.
 
 ## Backups
 
-Back up `<state>/boxes/` (specifications) and `<state>/kv/` (data). Artifacts and caches can be rebuilt.
+Back up `<state>/boxes/` (specifications), `<state>/contexts/` (the uploaded scripts the boxes build from) and
+`<state>/kv/` (data). Artifacts and caches can be rebuilt.
 
 ## Moving the state
 

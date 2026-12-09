@@ -1,6 +1,6 @@
 // Package tsbox runs TypeScript code (Deno) in isolation: one sandbox with hard limits per box, inside it one
-// Deno process per script with its own identity and its own limits. Drivers: gvisor (Linux, isolated) and
-// dev (all systems, not isolated).
+// Deno process per script with its own identity and its own limits. Drivers: gvisor (Linux, isolated),
+// firecracker (Linux with KVM, isolated, opt-in) and dev (all systems, not isolated).
 //
 //	e, _ := tsbox.New(ctx)
 //	b, _ := e.Run(ctx, tsbox.BoxSpec{Name: "hello", Scripts: []tsbox.ScriptSpec{{Name: "main", Entry: "hello.ts"}}})
@@ -13,16 +13,53 @@ package tsbox
 import (
 	"encoding/json"
 	"os"
+	"runtime/debug"
+	"strings"
 	"time"
 
 	"github.com/rif223/tsbox/internal/fcguest"
 	"github.com/rif223/tsbox/internal/initbox"
 )
 
-// Version of tsbox. Release builds set it from the tag:
+// Version of tsbox. Release builds set it from the tag (scripts/release.sh):
 //
-//	go build -ldflags "-X github.com/rif223/tsbox.Version=0.3.0" ./cmd/tsbox
-var Version = "0.7.0-dev"
+//	go build -ldflags "-X github.com/rif223/tsbox.Version=0.9.0" ./cmd/tsbox
+//
+// Without it the module version from the build info is used (go install github.com/rif223/tsbox/cmd/tsbox@v0.9.0,
+// a program that requires tsbox, or the VCS stamp of a checkout); "dev" if there is none.
+var Version = "dev"
+
+func init() {
+	if Version == "dev" {
+		if v := moduleVersion(); v != "" {
+			Version = v
+		}
+	}
+}
+
+// moduleVersion returns the version of the module github.com/rif223/tsbox in the build info (main module or
+// dependency) without the leading "v", or "" for a build without one or with a replaced module.
+func moduleVersion() string {
+	const path = "github.com/rif223/tsbox"
+	bi, ok := debug.ReadBuildInfo()
+	if !ok {
+		return ""
+	}
+	m := &bi.Main
+	if m.Path != path {
+		m = nil
+		for _, d := range bi.Deps {
+			if d.Path == path {
+				m = d
+				break
+			}
+		}
+	}
+	if m == nil || m.Replace != nil || m.Version == "" || m.Version == "(devel)" {
+		return ""
+	}
+	return strings.TrimPrefix(m.Version, "v")
+}
 
 // Init runs the internal roles of the binary (tsbox-init in the box, UID switch, test probe) and then
 // exits the process. Otherwise it returns immediately. Must be at the beginning of main.

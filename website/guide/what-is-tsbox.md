@@ -71,7 +71,7 @@ Read more in [Core concepts](./concepts).
 
 ## Status
 
-tsbox is **pre-1.0** (current version: 0.7.0). APIs and file formats may still change between minor versions –
+tsbox is **pre-1.0** (current version: 0.9.0). APIs and file formats may still change between minor versions –
 see the [changelog](/changelog). Only the latest version gets security fixes.
 
 ::: warning Platform support

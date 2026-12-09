@@ -143,10 +143,11 @@ secrets. Bind it to loopback or a monitoring network: box names may be sensitive
 `memory`, `cpu` and `pids` add up the box limits of running boxes and are checked at every start and update.
 Labels are set with `tsbox run --label key=value` (keys `tsbox.*` are reserved). Boxes without the label have no quota. The error code is `quota` (HTTP 409).
 
-**State:** `<state>/boxes/<name>/tsboxd.json` (specification with absolute paths and references
-`file:`/`env:`, desired state, last status), `artifacts/`, `logs/<script>.log` + `.log.1` (JSON lines, rotation
-at 10 MiB). At start tsboxd loads all boxes; it restarts those with desired state "running" and a restart policy
-≠ `no` (build from the sources). The CLI sends `env:` secrets along as values; tsboxd keeps them in memory only.
+**State:** `<state>/boxes/<name>/tsboxd.json` (specification with the scripts' build contexts and references
+`file:`/`env:`, desired state, last status), `contexts/<sha256>/` (uploaded build contexts), `artifacts/`,
+`logs/<script>.log` + `.log.1` (JSON lines, rotation at 10 MiB). At start tsboxd loads all boxes; it restarts
+those with desired state "running" and a restart policy ≠ `no` (build from the uploaded contexts; specifications
+without one, from before 0.9.0, by path). The CLI sends `env:` secrets along as values; tsboxd keeps them in memory only.
 After a restart of the daemon, `tsbox start` passes them again.
 
 **Project file `tsbox.json`** (strict, paths relative to the file, boxes are named `<project>-<box>`):
