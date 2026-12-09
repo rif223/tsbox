@@ -39,21 +39,23 @@ var fcKernelOptions = []string{"CONFIG_VIRTIO_VSOCKETS", "CONFIG_VIRTIO_BLK", "C
 // and checks them against SHA-256 values built into tsbox, not against a hash file from the same server.
 // TSBOX_FC_VERSION=latest (or another tag) takes the newest release instead, checked only against the
 // release's own hash file. Update these together: version, both archive hashes, kernel keys and hashes.
-const fcPinnedVersion = "v1.18.0"
+const (
+	fcPinnedVersion = "v1.18.0"
+	fcOwnKernels    = "https://github.com/rif223/tsbox/releases/download/guest-kernel-6.1.155"
+)
 
 var (
 	fcPinnedArchive = map[string]string{ // arch → SHA-256 of firecracker-<version>-<arch>.tgz
 		"x86_64":  "1ac8eec866dd5eea14efecf6323e22b23eea24054545338a5b34bc5bca6623cd",
 		"aarch64": "2a6130ff0338901ff9d7fbd73ce046c6b1c6123889dc84a34d678aa53bd0c0c2",
 	}
-	// arch → guest kernel (URL; its configuration is at URL + ".config"). x86_64: tsbox's own reproducible
-	// build (scripts/build-kernel.sh, release guest-kernel-<version> with a build provenance attestation).
-	// aarch64: still the kernel of Firecracker's CI bucket.
+	// arch → guest kernel (URL; its configuration is at URL + ".config"): tsbox's own reproducible builds
+	// (scripts/build-kernel.sh, release guest-kernel-<version> with a build provenance attestation).
 	fcPinnedKernel = map[string]struct{ url, sha256 string }{
-		"x86_64": {"https://github.com/rif223/tsbox/releases/download/guest-kernel-6.1.155/vmlinux-6.1.155-x86_64",
+		"x86_64": {fcOwnKernels + "/vmlinux-6.1.155-x86_64",
 			"58927cb36e820f75679bbc0930e4e32e2626aa6493347f6f21d49018b78dc308"},
-		"aarch64": {fcBucket + "/firecracker-ci/v1.15/aarch64/vmlinux-6.1.155",
-			"e3544b10603acbf3db492cb52e000d22ba202cb4b63b9add027565683e11c591"},
+		"aarch64": {fcOwnKernels + "/vmlinux-6.1.155-aarch64",
+			"14ebcd46c77fc009b52a1816c4b60e9b14ed5ecdbff12155bbf16ca862dbf29f"},
 	}
 )
 

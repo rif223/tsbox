@@ -20,10 +20,9 @@ sudo tsbox setup --firecracker
 tsbox doctor
 ```
 
-installs the Firecracker binary, the jailer and a guest kernel. On x86_64 the kernel is tsbox's own
-reproducible build (`scripts/build-kernel.sh`: Linux 6.1 with Firecracker's CI configuration; release
-`guest-kernel-<version>`, verifiable with `gh attestation verify`); on arm64 it comes from Firecracker's CI
-images. Release and
+installs the Firecracker binary, the jailer and a guest kernel. The kernel is tsbox's own reproducible build
+(`scripts/build-kernel.sh`: Linux 6.1 with Firecracker's CI configuration; x86_64 `vmlinux`, arm64 `Image`;
+release `guest-kernel-<version>`, verifiable with `gh attestation verify`). Release and
 kernel are pinned in tsbox: setup checks the downloads against SHA-256 values built into the tsbox binary, not
 against a hash file from the same server. `TSBOX_FC_VERSION=latest` (or a tag) installs another release
 instead; those downloads are only checked against the release's own hash file.
