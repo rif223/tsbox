@@ -3,7 +3,15 @@
 All notable changes to tsbox. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions are the tags `v<version>` (see CONTRIBUTING.md, Releases).
 
-## [Unreleased]
+## [0.9.0] - 2026-12-09
+
+### Upgrading
+
+- Existing system installations run `sudo tsbox setup --force` once: it creates the user `tsbox`, its
+  subordinate IDs and the AppArmor profile, and hands `/var/lib/tsbox` over (details below).
+- Firecracker boxes of the system daemon need `newuidmap`/`newgidmap`: `sudo apt install uidmap`.
+- Upgrade the CLI together with the daemon: a 0.8 CLI sends scripts by path, which a 0.9 system daemon refuses
+  (scripts are uploaded now).
 
 ### Security
 
