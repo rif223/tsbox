@@ -12,7 +12,7 @@ soon as possible; fixes are released together with a security advisory.
 
 ## Supported versions
 
-Security fixes go into the newest release only. Update to the latest 0.8.x.
+tsbox is pre-1.0: security fixes go into the newest release only (currently 0.9.x). Update to it.
 
 ## Published advisories
 
@@ -64,7 +64,3 @@ design and the invariants are described in [docs/ARCHITECTURE.md](docs/ARCHITECT
    sandboxes their responses, so do not build logins on that origin.
 7. **Side channels** (timing, Spectre) between boxes on the same host are not addressed.
 8. **No independent audit** has been done yet.
-
-## Supported versions
-
-tsbox is pre-1.0; only the latest version on the default branch gets security fixes.
