@@ -15,6 +15,7 @@ import (
 
 	"github.com/rif223/tsbox"
 	"github.com/rif223/tsbox/internal/driver/firecracker"
+	"github.com/rif223/tsbox/internal/driver/gvisor"
 )
 
 // daemonUser runs tsboxd (systemd unit of "tsbox setup"); its group "tsbox" gives clients the socket.
@@ -185,13 +186,20 @@ func statOwner(p string) ([2]int, bool) {
 	return [2]int{int(st.Uid), int(st.Gid)}, true
 }
 
-// readableRootFS: tsboxd builds the ext4 image of a Firecracker VM from the rootfs with mkfs.ext4 -d, which
+// readableRootFS also creates the mount points rootless runsc cannot create (gvisor.MountPoints).
+//
+// tsboxd builds the ext4 image of a Firecracker VM from the rootfs with mkfs.ext4 -d, which
 // must read every file. A Debian rootfs has a few files only root may read (shadow, gshadow, lock files, the
 // ldconfig cache, /root); nothing in a box needs them, so they are removed and directories opened for
 // reading. build-rootfs.sh does the same for new rootfs directories and profiles.
 func readableRootFS(dir string) error {
 	if _, err := os.Stat(filepath.Join(dir, "usr/local/bin/deno")); err != nil {
 		return nil // not built (yet)
+	}
+	for _, m := range gvisor.MountPoints {
+		if err := os.MkdirAll(filepath.Join(dir, m), 0o755); err != nil {
+			return err
+		}
 	}
 	var removed []string
 	opened := 0

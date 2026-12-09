@@ -78,6 +78,9 @@ func New(cfg Config) (*Driver, error) {
 	if _, err := os.Stat(filepath.Join(cfg.RootFS, "usr/local/bin/deno")); err != nil {
 		return nil, fmt.Errorf("gvisor: rootfs %s contains no /usr/local/bin/deno", cfg.RootFS)
 	}
+	if err := checkMountPoints(cfg.RootFS); err != nil {
+		return nil, err
+	}
 	// Without root runsc runs rootless: in a user namespace of its own that maps only the daemon's UID, in
 	// cgroups below the one systemd delegated to the daemon (docs/rootless-daemon.md).
 	cfg.rootless = os.Geteuid() != 0
@@ -211,6 +214,9 @@ func (d *Driver) Start(ctx context.Context, spec driver.Spec) (driver.Box, error
 		if _, err := os.Stat(filepath.Join(spec.RootFS, "usr/local/bin/deno")); err != nil {
 			return nil, fmt.Errorf("gvisor: rootfs %s contains no /usr/local/bin/deno", spec.RootFS)
 		}
+		if err := checkMountPoints(spec.RootFS); err != nil {
+			return nil, err
+		}
 	}
 	initDir, err := d.installInit(spec.Init)
 	if err != nil {
@@ -267,6 +273,28 @@ func (d *Driver) Start(ctx context.Context, spec driver.Spec) (driver.Box, error
 	bx.Process = p
 	go p.Wait(nil)
 	return bx, nil
+}
+
+// MountPoints are the directories every rootfs needs for the mounts of boxes and build sandboxes. As root,
+// runsc creates missing ones in the host rootfs; rootless runsc may not (the rootfs belongs to root), so
+// build-rootfs.sh and "tsbox setup" create them.
+var MountPoints = []string{"artifacts", ".tsbox", "denodir", "work", "core", "src", "sdk"}
+
+func checkMountPoints(rootfs string) error {
+	if os.Geteuid() == 0 {
+		return nil
+	}
+	var missing []string
+	for _, m := range MountPoints {
+		if st, err := os.Stat(filepath.Join(rootfs, m)); err != nil || !st.IsDir() {
+			missing = append(missing, "/"+m)
+		}
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("gvisor: rootfs %s lacks the mount points %s (rootless runsc cannot create them): run \"sudo tsbox setup\" or mkdir them as root",
+			rootfs, strings.Join(missing, " "))
+	}
+	return nil
 }
 
 // installInit stores a copy of the (static) tsbox binary content-addressed. Running boxes keep their

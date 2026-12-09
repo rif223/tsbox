@@ -36,9 +36,10 @@ if [ ! -x "$OUT/bin/sh" ]; then
 fi
 echo "== Deno $("$DENO" --version | head -1)"
 install -m 0755 "$DENO" "$OUT/usr/local/bin/deno"
-# Empty mount targets (gVisor creates missing ones; existing directories avoid surprises).
-mkdir -p "$OUT/artifacts" "$OUT/.tsbox"
-chmod 0755 "$OUT" "$OUT/artifacts" "$OUT/.tsbox"
+# Empty mount targets of boxes and build sandboxes (gvisor.MountPoints). runsc as root would create missing
+# ones in the rootfs; rootless runsc (tsboxd as the user tsbox) cannot.
+for m in artifacts .tsbox denodir work core src sdk; do mkdir -p "$OUT/$m" && chmod 0755 "$OUT/$m"; done
+chmod 0755 "$OUT"
 # tsboxd runs as the user tsbox and builds Firecracker images from the rootfs (mkfs.ext4 -d reads every
 # file): remove the few files only root may read (shadow, gshadow, lock files, ldconfig cache; nothing in a
 # box needs them) and open directories such as /root for reading.

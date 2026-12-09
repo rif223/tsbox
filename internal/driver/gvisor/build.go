@@ -56,6 +56,9 @@ func (d *Driver) RunBuild(ctx context.Context, inv build.Invocation) ([]byte, []
 		{"destination": "/dev", "type": "tmpfs", "source": "tmpfs", "options": []string{"nosuid", "noexec", "mode=755", "size=1m"}},
 		{"destination": "/tmp", "type": "tmpfs", "source": "tmpfs", "options": []string{"nosuid", "nodev", "noexec", "mode=1777", "size=64m"}},
 		{"destination": "/denodir", "type": "bind", "source": d.BuildCacheDir(), "options": []string{"rbind", "ro", "nosuid", "nodev"}},
+		// The SDK directories (/sdk/0, /sdk/1, …) are mounted below a tmpfs: runsc creates missing mount points
+		// in the host rootfs, which rootless runsc may not and which no runsc should.
+		{"destination": "/sdk", "type": "tmpfs", "source": "tmpfs", "options": []string{"nosuid", "nodev", "noexec", "mode=755", "size=64k"}},
 	}
 	for _, m := range inv.Mounts {
 		mounts = append(mounts, map[string]any{"destination": m.Box, "type": "bind", "source": m.Host,

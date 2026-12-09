@@ -45,6 +45,11 @@ belong to it.
   limits (memory.max, memory.swap.max=0, cpu.max, pids.max) and starts runsc into it (`CgroupFD`). Sentry,
   gofer and the systrap stubs inherit it. `cgroup.kill`, the stats and OOM detection work as before.
   `TestBoxOOM`'s case was measured: oom_kill=1 at a 128 MiB limit.
+- As root, runsc creates missing mount points (`/denodir`, `/work`, `/src`, …) in the host rootfs. Rootless,
+  it may not, because the rootfs belongs to root ("mkdir /proc/fs/root/denodir: permission denied", found by
+  the CI job `systemd`). `build-rootfs.sh` and `tsbox setup` create them (`gvisor.MountPoints`), the variable
+  `/sdk/<n>` of a build go below a tmpfs at `/sdk`, and rootless gVisor refuses a rootfs without them with a
+  hint.
 - Inside the sandbox, rootfs files owned by root appear as owned by `nobody`. The scripts never had more than
   the "other" bits anyway.
 
