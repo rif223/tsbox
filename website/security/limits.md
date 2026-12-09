@@ -6,9 +6,11 @@ Read this before running hostile code with tsbox.
    kernel up to date. For really hostile code, run tsbox in a VM of its own without secrets or access to your
    network; in WSL2, a distribution without `/mnt/c` and without Windows interop.
 
-2. **Membership in the group `tsbox` is equivalent to root** – like the `docker` group. Whoever controls tsboxd can,
-   for example, start SDKs with external providers, which run on the host as the daemon's user. The system daemon
-   reads script, SDK and `file:` paths with root rights.
+2. **Membership in the group `tsbox` is equivalent to the daemon's user** – like the `docker` group. Whoever
+   controls tsboxd can, for example, start SDKs with external providers, which run on the host as the daemon's
+   user, and name `file:` secrets it reads with that user's rights. The system daemon of `tsbox setup` runs as
+   the user `tsbox`; scripts reach it as uploads, never as paths. Under a system daemon that runs as root the
+   group is equivalent to root.
 
 3. **External SDK providers are host code** – like Docker plugins. Install only SDKs whose code you trust.
 

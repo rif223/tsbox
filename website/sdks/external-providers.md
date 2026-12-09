@@ -5,8 +5,8 @@ stdin/stdout. tsbox starts it on demand and keeps one process per SDK and config
 inside it.
 
 ::: warning Trusted code
-External providers run on the host, outside every sandbox, with the rights of tsboxd (root for the system
-daemon). Install only providers whose code you trust – like Docker plugins.
+External providers run on the host, outside every sandbox, with the rights of tsboxd (the user `tsbox` for
+the system daemon of `tsbox setup`). Install only providers whose code you trust – like Docker plugins.
 :::
 
 ## Framing

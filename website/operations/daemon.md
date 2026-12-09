@@ -53,15 +53,17 @@ own user namespaces. `systemd-analyze security tsboxd` rates it 4.8 (was 7.0 as 
 off because newuidmap is setuid root. The CI job `systemd` runs gVisor and Firecracker boxes under exactly
 this unit and checks that no process of a box runs as root (`scripts/test-systemd-unit.sh`).
 
-**Scripts are read with the rights of the user tsbox.** tsboxd reads a script's directory, local SDKs and
-`file:` secrets by path, on every start. A path tsbox may not read is refused with a hint. Scripts in `/srv`,
-`/opt`, `/tmp` or another readable directory work as before. For a project in a home directory (Ubuntu
-creates them 0750), grant access:
+**Scripts are uploaded, not read by path.** The CLI packs the script's directory with your rights and
+sends it to tsboxd (`PUT /v1/contexts/<sha256>`, skipped when tsboxd already has the same content). tsboxd
+builds from that snapshot, also on restarts after a reboot, so edited files take effect with the next
+`tsbox run`/`up`. The system daemon refuses specifications that it would have to read by path.
+
+`file:` secrets are still read by tsboxd at start, with the rights of the user tsbox, so that the state
+never holds secret values. Share a secret file on purpose:
 
 ```bash
-setfacl -m u:tsbox:x ~                    # each parent directory: enter only
-setfacl -R -m u:tsbox:rX ~/proj           # the project: read
-setfacl -m u:tsbox:r ~/secrets/api-token  # file: secrets
+setfacl -m u:tsbox:x ~ ~/secrets          # each parent directory: enter only
+setfacl -m u:tsbox:r ~/secrets/api-token  # the secret: read
 ```
 
 ### Configuration
@@ -119,8 +121,8 @@ Boxes, rootfs and the group stay.
 | Windows pipe | DACL for your SID only; the client verifies the pipe server's owner |
 
 Membership in the group `tsbox` is **equivalent to the user `tsbox`** (like the `docker` group): its members
-start boxes with external providers that run on the host as tsbox, and the system daemon reads script, SDK and
-`file:` paths with the rights of tsbox. Under a system daemon that runs as root (an old unit, or started by
+start boxes with external providers that run on the host as tsbox, and the system daemon reads `file:` paths
+with the rights of tsbox (scripts arrive as uploads). Under a system daemon that runs as root (an old unit, or started by
 hand), the group is equivalent to root. See [Security](/security/limits).
 
 ## One daemon per state

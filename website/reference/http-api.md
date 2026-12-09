@@ -37,6 +37,8 @@ expose it; put your own authenticated API in front for other users.
 | Method | Path | Body / query | |
 |---|---|---|---|
 | `GET` | `/v1/boxes` | `?all=` | list |
+| `HEAD` | `/v1/contexts/{sha256}` | | 200 if tsboxd has this build context, 404 otherwise |
+| `PUT` | `/v1/contexts/{sha256}` | tar | upload a script's directory (files and directories only, ≤ 192 MiB, ≤ 20000 entries; the SHA-256 of the body must match); `scripts[].context` names it |
 | `POST` | `/v1/boxes` | `{spec, start, autoRemove, attach, env}` | create; with `attach` a stream of logs, events and the final status (if it breaks, the box is stopped) |
 | `GET` | `/v1/boxes/{name}` | | inspect |
 | `PUT` | `/v1/boxes/{name}` | `{spec, env, grace}` | update: build and check first, then swap |

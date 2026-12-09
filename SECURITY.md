@@ -45,8 +45,9 @@ design and the invariants are described in [docs/ARCHITECTURE.md](docs/ARCHITECT
    network; in WSL2, a distribution without `/mnt/c` and without Windows interop.
 2. **Membership in the group `tsbox` is equivalent to the daemon's user** (like the `docker` group): whoever
    controls tsboxd can, for example, start SDKs with external providers, which run on the host as the daemon's
-   user, and have it read every file that user can read. Under the unit of `tsbox setup` that user is `tsbox`;
-   under a system daemon that runs as root, the group is equivalent to root.
+   user, and name `file:` secrets it reads with that user's rights. Under the unit of `tsbox setup` that user is
+   `tsbox` and scripts arrive as uploads, never as paths; under a system daemon that runs as root, the group is
+   equivalent to root.
 3. **External SDK providers are host code** (like Docker plugins). Install only SDKs whose code you trust.
 4. **Scripts in the same box are one trust domain.** Under gVisor they can read each other's `cmdline` and
    `status`. Put code that must not see each other into separate boxes.

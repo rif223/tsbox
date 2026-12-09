@@ -1,7 +1,6 @@
 # tsboxd without root
 
-Status: implemented for the systemd unit of `tsbox setup`. One open question at the end: how tsboxd gets the
-clients' files. Measured on Ubuntu 24.04 (systemd 255, runsc 20261026.0, Firecracker 1.x, WSL2 kernel 6.6 with
+Status: implemented for the systemd unit of `tsbox setup`, including uploaded build contexts (last section). Measured on Ubuntu 24.04 (systemd 255, runsc 20261026.0, Firecracker 1.x, WSL2 kernel 6.6 with
 KVM); the CI job `systemd` checks the same on a GitHub runner.
 
 ## Goal
@@ -88,7 +87,7 @@ Tried and dropped:
 | `NoNewPrivileges=yes` | newuidmap/newgidmap are setuid root. On systemd 255 the other seccomp settings do *not* imply it for `User=` services (measured). |
 | `RestrictNamespaces=` | systemd then answers `clone3` with ENOSYS, and Go needs `clone3` to start a process into a cgroup (`CgroupFD`). |
 | `ProcSubset=pid` | runsc reads `/proc/meminfo`. |
-| `PrivateTmp=yes`, `ProtectHome=yes` | tsboxd reads the clients' scripts by path (next section). |
+| `PrivateTmp=yes`, `ProtectHome=yes` | `file:` secrets and boxes from before the uploaded contexts are read by path (last section). |
 | `ProtectControlGroups`, `PrivateDevices`, `MemoryDenyWriteExecute`, `UMask=0077` | box cgroups, /dev/kvm, Deno's JIT, images that the VMMs' UIDs must read |
 
 On Ubuntu ≥ 23.10 (`kernel.apparmor_restrict_unprivileged_userns=1`), unprivileged user namespaces need an
@@ -99,31 +98,32 @@ Firecracker builds the guest's ext4 image with `mkfs.ext4 -d`, which must read e
 Debian rootfs has a few files only root may read (shadow, gshadow, lock files, the ldconfig cache, `/root`).
 `tsbox setup` and `build-rootfs.sh` remove those files and open the directories. Nothing in a box uses them.
 
-## Open: the clients' files
+## The clients' files: uploaded build contexts
 
-tsboxd reads a script's entry and its directory (the build context), local SDKs and `file:` secrets **by
-path, with its own rights**, and again on every (re)start. That is cached by content hash, but it still has
-to read the files. As root it could read everything. That is why the docs say the group tsbox "counts as
-root": a member could have any file on the host bundled.
+Until now tsboxd read a script's entry and its directory (the build context) **by path, with its own
+rights**, on every (re)start. As root it could read everything; that is why the group tsbox "counted as
+root": a member could have any file on the host bundled. As the user tsbox, scripts in home directories
+(Ubuntu creates them 0750) would no longer be readable.
 
-As the user tsbox it reads only what tsbox may read. Today's implementation keeps that model:
+So the client now sends the context (package `internal/buildctx`, `client.UploadContexts`):
 
-- **Security:** strictly better. The group tsbox is no longer a way to read arbitrary files, and an
-  unreadable path is refused with a hint (`setfacl -m u:tsbox:x <parents>`, `setfacl -R -m u:tsbox:rX <dir>`).
-- **Usability:** worse for scripts in home directories. Ubuntu creates homes 0750, so `tsbox run
-  ~/proj/main.ts` against the system daemon now fails until the user grants tsbox access. Scripts in `/srv`,
-  `/opt`, `/tmp` or a world-readable checkout work unchanged. The user daemon (autostart, the user's own
-  rights) is not affected.
+1. The CLI packs the script's directory with **its user's rights** into a deterministic tar (sorted,
+   without times or owners; symlinks only within the directory, the same rules as the transfer into a
+   Firecracker build) and computes its SHA-256.
+2. `HEAD /v1/contexts/<sha256>`: if tsboxd already has that content, nothing is sent. Otherwise it uploads
+   it with `PUT /v1/contexts/<sha256>`. tsboxd unpacks it to `<state>/contexts/<sha256>/`: only files and
+   directories with relative names, 0644/0755, within 192 MiB and 20000 files, and only if the content
+   matches the hash.
+3. `ScriptSpec.Context` names the hash; `Entry` keeps the original path for `inspect` and the logs. The
+   engine builds `<context>/<file name of Entry>`, so the build sandbox sees the same tree as before.
+4. Restarts, including after a reboot, build from the snapshot. Edited files take effect with the next
+   `tsbox run`/`up`/update, as with `docker build`.
+5. A context no box refers to any more is removed after 15 minutes (on remove, update and daemon start).
 
-Alternatives, if the usability cost is too high:
+The **system daemon refuses new specifications without a context**: it reads no script by path. Boxes
+created before this change keep their path and are still read with the rights of tsbox (an unreadable one
+is refused with a hint; a `tsbox up`/update uploads it). The user daemon and the Go library accept both.
 
-1. **Upload the build context** (the CLI reads with the user's rights and sends a tar of the script's
-   directory; tsboxd keeps a snapshot per box and builds restarts from it). This also suits remote daemons.
-   Costs: an API change, and `tsbox restart` no longer picks up edited files without a new `tsbox up`.
-   `file:` secrets would either have to be sent and stored by tsboxd (today the state holds references only)
-   or be re-read by the client on every start.
-2. **File descriptors over the socket** (SCM_RIGHTS): the client opens the directory, and tsboxd reads below
-   that descriptor with its own rights. The client's rights then cover only traversing the parent
-   directories. Restarts without a client run into the same problem as 1.
-3. Run tsboxd as root again only for reading. That brings back exactly the risk this change removes, so it
-   is not an option.
+`file:` secrets stay references that tsboxd reads at start, so that the state never holds secret values.
+A secret file has to be readable for tsbox (`setfacl -m u:tsbox:r <file>`): the operator shares it on
+purpose.

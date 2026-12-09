@@ -19,10 +19,12 @@ versions are the tags `v<version>` (see CONTRIBUTING.md, Releases).
 
 ### Changed
 
-- **The system daemon reads scripts, local SDKs and `file:` secrets with the rights of the user `tsbox`.**
-  Paths it may not read are refused with a hint (`setfacl`). Scripts in home directories need
-  `setfacl -m u:tsbox:x` on the parent directories and `setfacl -R -m u:tsbox:rX` on the project.
-  `tsbox setup --force` moves an existing root installation over: it creates the user, its subordinate IDs
+- **Scripts are uploaded instead of read by path.** The CLI packs a script's directory with its user's rights
+  and uploads it content-addressed (`HEAD`/`PUT /v1/contexts/<sha256>`, `ScriptSpec.Context`); tsboxd builds
+  from that snapshot, also on restarts after a reboot, so edited files take effect with the next
+  `tsbox run`/`up`. The system daemon refuses specifications it would have to read by path. Only `file:`
+  secrets are still read by path, with the rights of the user `tsbox` (`setfacl -m u:tsbox:r <file>`).
+- `tsbox setup --force` moves an existing root installation over: it creates the user, its subordinate IDs
   and, on Ubuntu ≥ 23.10, an AppArmor profile for user namespaces. It hands `/var/lib/tsbox` to tsbox (rootfs
   and profiles stay root's) and removes the files only root may read from the rootfs (shadow, locks,
   ldconfig cache). `build-rootfs.sh` does the same for new rootfs directories.
