@@ -7,7 +7,7 @@ versions are the tags `v<version>` (see CONTRIBUTING.md, Releases).
 
 ### Security
 
-- **tsboxd runs without root** ([docs/rootless-daemon.md](docs/rootless-daemon.md)): the systemd unit of
+- **tsboxd runs without root** ([docs/rootless-daemon.md](https://github.com/rif223/tsbox/blob/main/docs/rootless-daemon.md)): the systemd unit of
   `tsbox setup` runs `tsbox daemon --system` as the system user `tsbox` with no capabilities. gVisor runs as
   `runsc --rootless`, so sentry and gofer are no longer host UID 0. Every Firecracker VMM runs in a jail of
   user, mount, PID, IPC, UTS and network namespaces (`tsbox __fcjail`) with its own UID/GID from tsbox's
