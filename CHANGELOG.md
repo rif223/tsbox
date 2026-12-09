@@ -3,6 +3,22 @@
 All notable changes to tsbox. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions are the tags `v<version>` (see CONTRIBUTING.md, Releases).
 
+## [0.8.3] - 2026-12-09
+
+### Fixed
+
+- **`tsbox setup --firecracker` on arm64:** Firecracker boots the arm64 `Image` format on aarch64, but setup
+  only accepted ELF kernels and failed with "not an ELF image" on every arm64 host. The check now follows the
+  architecture.
+
+### Security
+
+- **Own reproducible guest kernel on arm64 too** (#9): the aarch64 kernel also comes from the release
+  `guest-kernel-6.1.155` (built twice on a native arm64 runner, identical, build provenance attestation) and is
+  pinned by SHA-256. tsbox no longer depends on Firecracker's CI bucket on either architecture. The kernel
+  workflow now also checks every build against the kernel already published for its architecture and never
+  replaces a published file.
+
 ## [0.8.2] - 2026-12-09
 
 ### Security
