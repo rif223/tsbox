@@ -181,6 +181,39 @@ func (c *cli) cmd(args ...string) *exec.Cmd {
 	return cmd
 }
 
+// events follows "tsbox events --since 1h --json" until every kind in want has appeared (at most 30 s) and
+// returns the output. A fixed wait was too short for the CLI's first output on a slow Windows runner.
+func (c *cli) events(want ...string) string {
+	c.t.Helper()
+	ev := c.cmd("events", "--since", "1h", "--json")
+	var out lockedBuffer
+	ev.Stdout = &out
+	if err := ev.Start(); err != nil {
+		c.t.Fatal(err)
+	}
+	defer func() {
+		ev.Process.Kill()
+		ev.Wait()
+	}()
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		got := out.String()
+		var missing []string
+		for _, kind := range want {
+			if !strings.Contains(got, `"kind":"`+kind+`"`) {
+				missing = append(missing, kind)
+			}
+		}
+		if len(missing) == 0 {
+			return got
+		}
+		if time.Now().After(deadline) {
+			c.t.Fatalf("events: %s missing in %s", strings.Join(missing, ", "), got)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
 // run runs the CLI and returns stdout, stderr and the exit code.
 func (c *cli) run(args ...string) (string, string, int) {
 	c.t.Helper()
@@ -377,18 +410,7 @@ func TestLifecycle(t *testing.T) {
 		t.Fatalf("logs after rm: %d %s", code, errs)
 	}
 	// events: from the ring buffer, including daemon events.
-	ev := c.cmd("events", "--since", "1h", "--json")
-	var evout bytes.Buffer
-	ev.Stdout = &evout
-	ev.Start()
-	time.Sleep(1500 * time.Millisecond)
-	ev.Process.Kill()
-	ev.Wait()
-	for _, kind := range []string{"box_created", "box_started", "script_ready", "script_exited", "box_removed"} {
-		if !strings.Contains(evout.String(), `"kind":"`+kind+`"`) {
-			t.Errorf("events: %s missing", kind)
-		}
-	}
+	c.events("box_created", "box_started", "script_ready", "script_exited", "box_removed")
 }
 
 // TestSecretsNotPersisted: env: secrets reach the provider, but never appear in the state, in inspect, in
@@ -422,14 +444,7 @@ func TestSecretsNotPersisted(t *testing.T) {
 	c.ok("start", "sec")
 	c.waitState("sec", tsbox.BoxRunning)
 	c.ok("stop", "sec")
-	ev := c.cmd("events", "--since", "1h", "--json")
-	var evout bytes.Buffer
-	ev.Stdout = &evout
-	ev.Start()
-	time.Sleep(time.Second)
-	ev.Process.Kill()
-	ev.Wait()
-	if strings.Contains(evout.String(), canary) {
+	if strings.Contains(c.events("script_started", "script_exited"), canary) {
 		t.Fatal("secret in events")
 	}
 	err := filepath.Walk(c.state, func(p string, info os.FileInfo, err error) error {
