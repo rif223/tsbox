@@ -315,6 +315,11 @@ ProtectKernelLogs=yes
 ProtectClock=yes
 RestrictRealtime=yes
 RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+ProtectKernelTunables=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK AF_VSOCK
 
 [Install]
 WantedBy=multi-user.target

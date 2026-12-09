@@ -20,7 +20,9 @@ echo "== install the unit"
 systemctl restart tsboxd
 sleep 2
 check systemctl is-active --quiet tsboxd
-for p in NoNewPrivileges ProtectSystem ProtectKernelModules ProtectKernelLogs ProtectClock RestrictRealtime RestrictSUIDSGID; do
+for p in NoNewPrivileges ProtectSystem ProtectKernelModules ProtectKernelLogs ProtectClock RestrictRealtime \
+  RestrictSUIDSGID LockPersonality SystemCallArchitectures ProtectKernelTunables ProtectHostname \
+  RestrictAddressFamilies CapabilityBoundingSet; do
   echo "     $(systemctl show tsboxd -p "$p")"
 done
 systemd-analyze security tsboxd 2>/dev/null | tail -n 1
