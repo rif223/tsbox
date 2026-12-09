@@ -23,7 +23,16 @@ cp examples/hello.ts "$tmp/hello.ts"
 check() { if "$@"; then echo "ok   $*"; else echo "FAIL $*"; fail=1; fi; }
 
 echo "== install the unit"
-"$TSBOX" setup --no-rootfs --force >/dev/null || { echo "tsbox setup failed" >&2; exit 1; }
+"$TSBOX" setup --no-rootfs --force >"$tmp/setup.log" 2>&1 || { cat "$tmp/setup.log"; echo "tsbox setup failed" >&2; exit 1; }
+# runsc's debug logs (TSBOX_RUNSC_DEBUG), printed when a box fails; the drop-in goes away at the end.
+dbg=/var/lib/tsbox/runsc-debug
+rm -rf "$dbg" && install -d -o tsbox -g tsbox "$dbg"
+mkdir -p /etc/systemd/system/tsboxd.service.d
+printf '[Service]
+Environment=TSBOX_RUNSC_DEBUG=%s
+' "$dbg" >/etc/systemd/system/tsboxd.service.d/test-debug.conf
+trap 'rm -rf "$tmp" "$dbg" /etc/systemd/system/tsboxd.service.d/test-debug.conf; systemctl daemon-reload' EXIT
+systemctl daemon-reload
 systemctl restart tsboxd
 sleep 2
 check systemctl is-active --quiet tsboxd
@@ -52,6 +61,10 @@ for drv in gvisor firecracker; do
   if grep -q "isolation.*$label usable" <<<"$doctor"; then
     echo "== $drv: build and run"
     check "$TSBOX" run --driver "$drv" --name "unit-test-$drv" "$tmp/hello.ts"
+    if [ "$drv" = gvisor ] && [ "$fail" = 1 ]; then
+      echo "     runsc debug logs (errors, last lines):"
+      grep -hiE "error|fatal|panic|denied|not permitted|failed" "$dbg"/* 2>/dev/null | tail -n 40 | cut -c1-300
+    fi
     "$TSBOX" rm -f "unit-test-$drv" >/dev/null 2>&1
     echo "== $drv: no box process runs as root"
     printf 'await new Promise((r) => setTimeout(r, 15000));\n' >"$tmp/wait.ts"
