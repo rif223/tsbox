@@ -9,6 +9,8 @@ TSBOX="${TSBOX:-$(command -v tsbox)}"
 [ "$(id -u)" = 0 ] || { echo "run as root" >&2; exit 2; }
 [ -x "$TSBOX" ] || { echo "tsbox not found (TSBOX=…)" >&2; exit 2; }
 cd "$(dirname "$0")/.." || exit 2
+# Talk to the systemd-managed daemon only, never to an autostarted user daemon.
+export TSBOX_HOST="${TSBOX_HOST:-unix:///run/tsbox/tsboxd.sock}" TSBOX_NO_AUTOSTART=1
 fail=0
 check() { if "$@"; then echo "ok   $*"; else echo "FAIL $*"; fail=1; fi; }
 

@@ -132,6 +132,43 @@ jobs:
           run TSBOX_FC_JAILER=1 go test -count=1 -run 'TestHello|TestEscape|TestSiblingsAndNetwork|TestBoxOOM|TestFirecrackerJail' .
           run go test -run '^$' -bench . -benchtime 3x .
 
+  # The hardened systemd unit of "tsbox setup" (issue #8): tsboxd runs as the real systemd service with
+  # every directive of the unit, and boxes with gVisor and Firecracker (with the jailer) must still work
+  # (scripts/test-systemd-unit.sh). Deno goes to /usr/local/bin, because the service only sees the system PATH.
+  systemd:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      RUNSC_VERSION: "20261026.0"
+      RUNSC_SHA256: fed7f0497aef8e3b9d91785d825ce71b063cb3ff4a102f25eb41c1b52f45eaae
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.9.6
+      - name: Install tsbox, Deno, gVisor and the rootfs
+        run: |
+          CGO_ENABLED=0 go build -o tsbox ./cmd/tsbox
+          sudo install -m 0755 tsbox /usr/local/bin/tsbox
+          sudo install -m 0755 "$(command -v deno)" /usr/local/bin/deno
+          curl -fsSL -o runsc.deb "https://storage.googleapis.com/gvisor/releases/pool/${RUNSC_VERSION}/binary-amd64/runsc.deb"
+          echo "${RUNSC_SHA256}  runsc.deb" | sha256sum -c -
+          sudo dpkg -i runsc.deb
+          sudo apt-get update
+          sudo apt-get install -y debootstrap e2fsprogs
+          sudo DENO=/usr/local/bin/deno bash scripts/build-rootfs.sh
+      - name: Install Firecracker (if the runner has KVM)
+        run: |
+          if [ -e /dev/kvm ]; then sudo tsbox setup --firecracker --no-rootfs --no-systemd; else echo "no /dev/kvm"; fi
+      - name: Hardened unit under systemd
+        run: sudo env PATH=/usr/local/bin:/usr/bin:/bin bash scripts/test-systemd-unit.sh
+      - name: tsboxd log
+        if: always()
+        run: sudo journalctl -u tsboxd --no-pager | tail -n 80
+
   deno:
     runs-on: ubuntu-24.04
     steps:
