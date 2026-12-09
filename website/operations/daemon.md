@@ -33,8 +33,13 @@ journalctl -u tsboxd -f
 The unit runs `tsbox daemon --system` as root with `OOMScoreAdjust=-500`. `tsbox setup` passes `TSBOX_ROOTFS`
 and `TSBOX_PROFILES` from its environment into the unit. tsboxd itself is hardened with `NoNewPrivileges`,
 `ProtectSystem=full` (`/usr`, `/boot`, `/etc` read-only), `ProtectKernelModules`, `ProtectKernelLogs`,
-`ProtectClock`, `RestrictRealtime` and `RestrictSUIDSGID`. An existing unit is only replaced with
-`tsbox setup --force`.
+`ProtectKernelTunables`, `ProtectClock`, `ProtectHostname`, `RestrictRealtime`, `RestrictSUIDSGID`,
+`LockPersonality`, `SystemCallArchitectures=native`, `RestrictAddressFamilies` (unix, inet, inet6, netlink,
+vsock) and a `CapabilityBoundingSet` without the capabilities none of tsboxd, runsc, firecracker and the jailer
+need (modules, raw I/O, boot, time, MAC, audit, syslog, …). `systemd-analyze security tsboxd` rates it 7.0;
+the rest is what a root daemon that mounts, creates namespaces and cgroups and opens `/dev/kvm` needs. The CI
+job `systemd` runs gVisor and Firecracker boxes under exactly this unit (`scripts/test-systemd-unit.sh`). An
+existing unit is only replaced with `tsbox setup --force`.
 
 ### Configuration
 
