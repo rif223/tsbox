@@ -4,6 +4,7 @@
 # the dev-driver refusal of the system daemon. Run as root on a test machine (it replaces the unit):
 #   sudo bash scripts/test-systemd-unit.sh            # uses tsbox from PATH
 #   sudo TSBOX=./tsbox bash scripts/test-systemd-unit.sh
+#   sudo REQUIRE="gvisor firecracker" bash scripts/test-systemd-unit.sh   # fail instead of skipping these
 set -uo pipefail
 TSBOX="${TSBOX:-$(command -v tsbox)}"
 [ "$(id -u)" = 0 ] || { echo "run as root" >&2; exit 2; }
@@ -32,6 +33,8 @@ for drv in gvisor firecracker; do
     echo "== $drv: build and run"
     check "$TSBOX" run --driver "$drv" --name "unit-test-$drv" examples/hello.ts
     "$TSBOX" rm -f "unit-test-$drv" >/dev/null 2>&1
+  elif grep -qw "$drv" <<<"${REQUIRE:-}"; then
+    echo "FAIL $drv is required but not usable:"; grep -E "isolation|$label|fc |e2fsprogs|KVM" <<<"$doctor"; fail=1
   else
     echo "== $drv: not set up, skipped"
   fi

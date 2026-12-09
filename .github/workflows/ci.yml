@@ -164,7 +164,10 @@ jobs:
         run: |
           if [ -e /dev/kvm ]; then sudo tsbox setup --firecracker --no-rootfs --no-systemd; else echo "no /dev/kvm"; fi
       - name: Hardened unit under systemd
-        run: sudo env PATH=/usr/local/bin:/usr/bin:/bin bash scripts/test-systemd-unit.sh
+        run: |
+          req=gvisor
+          [ -e /dev/kvm ] && req="gvisor firecracker"
+          sudo env PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin REQUIRE="$req" bash scripts/test-systemd-unit.sh
       - name: tsboxd log
         if: always()
         run: sudo journalctl -u tsboxd --no-pager | tail -n 80
