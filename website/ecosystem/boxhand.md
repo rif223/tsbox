@@ -4,7 +4,7 @@
 Mantine, Vite) that talks to the tsbox daemon. Run scripts, manage projects, follow logs, watch CPU and RAM,
 schedule jobs and get notified when something breaks – from the browser.
 
-[GitHub: rif223/boxhand](https://github.com/rif223/boxhand) · current version 0.2.0 · needs tsbox 0.7.0
+[GitHub: rif223/boxhand](https://github.com/rif223/boxhand) · current version 0.3.0 · needs tsbox 0.9.0
 
 ```bash
 boxhand            # → http://127.0.0.1:7878
@@ -33,7 +33,9 @@ Search with `Ctrl+K`; light/dark at the bottom left; English and German in the s
 
 Like a service in Docker Compose, every box has its own folder – the common directory of its entry files, e.g.
 `web/` with `main.ts` and `lib/…`. "Open files" in the box window shows that folder as a file tree with an editor:
-view, edit and create the files the script imports, then update the box to rebuild it. Files of project boxes go
+view, edit and create the files the script imports, then update the box to rebuild it. Updating, starting and
+restarting a box uploads its folder again first ([build contexts](/reference/http-api)), so the box is built from the
+edited files. Files of project boxes go
 through the project (with history).
 
 ### Notifications
@@ -54,7 +56,8 @@ make build                     # builds web/ and embeds it → bin/boxhand
 
 `make release` cross-compiles static binaries for Linux (amd64, arm64), macOS (arm64) and Windows (amd64).
 
-Boxhand needs the `tsbox` CLI in `PATH` (or `--tsbox`) for `up` / `down`, `doctor` and starting daemons.
+Boxhand needs the `tsbox` CLI in `PATH` (or `--tsbox`) for `up` / `down`, `doctor` and starting daemons – in the
+same version as the daemon: a system daemon of tsbox 0.9 refuses an older CLI, which sends scripts by path.
 
 ## Configuration
 
@@ -96,7 +99,8 @@ the top of the sidebar. Every project belongs to one environment; `up` / `down` 
 | **Remote** | another Boxhand or a [Boxhand-Agent](./boxhand-agent) on the network – over HTTPS with an API token and a pinned certificate fingerprint |
 
 Every box picks its own [driver](/guide/drivers), so one Linux environment can run `gvisor`, `firecracker` and
-`dev` boxes side by side.
+`dev` boxes side by side. The system daemon refuses `dev`; Boxhand offers only the drivers a daemon reports as
+available.
 
 ## Platforms
 
@@ -109,7 +113,8 @@ To manage an isolated Linux daemon from a Windows or macOS desktop, run a [Boxha
 
 ## Security
 
-Access to the tsbox socket equals root (like the `docker` group), and Boxhand holds it. Therefore:
+Access to the tsbox socket equals the rights of the user `tsbox` (root under a system daemon that runs as root),
+like the `docker` group, and Boxhand holds it. Therefore:
 
 - Boxhand **listens only on `127.0.0.1`** by default.
 - On loopback it **checks the `Host` header** (against DNS rebinding).
@@ -131,7 +136,8 @@ The repository ships projects and scripts to try:
 | `examples/monitoring` | `heartbeat`, `checks` (two scripts, warnings and errors) and `migrate`, a one-off job |
 | `examples/single` | single scripts for "Run script": `hello.ts`, `counter.ts` (kv), `clock.ts` (runs forever), `crashy.ts` (crashes – start with `on-failure:3`) |
 
-The example projects use the `dev` driver so they run everywhere; on Linux set `gvisor` or `firecracker`.
+The example projects use the `dev` driver so they run everywhere; on Linux set `gvisor` or `firecracker` – the
+system daemon refuses `dev`.
 
 ## Development
 

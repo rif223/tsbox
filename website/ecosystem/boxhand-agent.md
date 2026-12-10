@@ -4,7 +4,7 @@
 Portainer agent. Run it next to `tsboxd` on a Linux server (for example one with the Firecracker driver), and manage
 that server's boxes, logs, statistics, events and projects from your local Boxhand as if they were local.
 
-[GitHub: rif223/boxhand-agent](https://github.com/rif223/boxhand-agent) · current version 0.2.0 · MIT license
+[GitHub: rif223/boxhand-agent](https://github.com/rif223/boxhand-agent) · current version 0.3.0 · needs tsbox 0.9.0 · MIT license
 
 ```
 this PC                                   other machine
@@ -25,11 +25,14 @@ this PC                                   other machine
 - **Its own TLS certificate.** Self-signed and created on first use. Boxhand stores its SHA-256 fingerprint and only
   talks to exactly this certificate – no CA needed.
 - **Token stored as a hash.** `boxhand-agent init` shows the token once; the agent keeps only its SHA-256.
-- **Projects live on the agent's machine**, where the daemon can read the script files.
+- **Projects live on the agent's machine.** The agent reads their files and uploads them to tsboxd
+  ([build contexts](/reference/http-api)), so they only have to be readable for the agent's user. `file:` secrets
+  are read by tsboxd itself and have to be readable for the user `tsbox` (`setfacl -m u:tsbox:r <file>`).
 
 ## Requirements
 
-- Linux with a running **tsboxd 0.7 or newer** (`sudo tsbox setup`, optionally `--firecracker`)
+- Linux with a running **tsboxd 0.7 or newer**, 0.9 recommended (`sudo tsbox setup`, optionally `--firecracker`)
+- the **`tsbox` CLI in the daemon's version** next to the agent: a system daemon of tsbox 0.9 refuses an older CLI
 - Go 1.26 to build
 
 With an older daemon most things work, but health checks (before 0.5) and the network view (before 0.7) answer 404.
@@ -112,8 +115,8 @@ project history and an activity log of all changing requests (`activity.jsonl`).
 - Open port 9001 **only for the machine that runs Boxhand** (firewall).
 - A new token (`boxhand-agent init` again) replaces the old one; restart the service and update the environment in
   Boxhand.
-- The agent token is equivalent to membership in the group `tsbox` – i.e. root on that machine. Treat it like an SSH
-  key.
+- The agent token is equivalent to membership in the group `tsbox` – i.e. the rights of the user `tsbox` on that
+  machine (root under a system daemon that runs as root). Treat it like an SSH key.
 
 ### Windows with WSL2
 
