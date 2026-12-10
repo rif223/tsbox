@@ -15,3 +15,11 @@ updates:
     groups:
       github-actions:
         patterns: ["*"]
+  # The website (VitePress); only build-time dependencies, nothing of it ships with tsbox.
+  - package-ecosystem: npm
+    directory: /website
+    schedule:
+      interval: monthly
+    groups:
+      website:
+        patterns: ["*"]
