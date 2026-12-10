@@ -15,7 +15,8 @@ For machines that run code you do not trust.
   machines that run untrusted code).
 - Use `gvisor` – or `firecracker` (with the jailer installed, which tsbox then uses) when boxes belong to
   mutually distrusting parties.
-- Keep the group **`tsbox` small** – membership equals root.
+- Keep the group **`tsbox` small** – membership equals the user `tsbox` (root under a system daemon that runs as
+  root), see [limits](/security/limits).
 - Never expose the API socket; put your own **authenticated API** in front for other users.
 - Bind `--metrics-addr` to loopback or a monitoring network.
 - Set **tenant quotas** if several parties share the daemon.

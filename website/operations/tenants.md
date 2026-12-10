@@ -57,8 +57,9 @@ e, _ := tsbox.New(ctx, tsbox.WithTenantQuotas("tenant", func(tenant string) tsbo
 
 ## Building a multi-user service
 
-tsboxd has **no authentication** – the socket is the only access control, and access equals root. For a service
-where untrusted users create boxes:
+tsboxd has **no authentication** – the socket is the only access control, and access equals the daemon's user
+(`tsbox` under the unit of `tsbox setup`, root under a system daemon that runs as root). For a service where
+untrusted users create boxes:
 
 1. Run tsboxd as the system daemon with `TSBOX_REQUIRE_ISOLATION=1`.
 2. Put **your own authenticated API** in front of the socket; never give users the socket.
