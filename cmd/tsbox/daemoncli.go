@@ -53,6 +53,14 @@ func daemonCmd(args []string) int {
 	tenantLabel := fs.String("tenant-label", os.Getenv("TSBOX_TENANT_LABEL"), "label that groups boxes into tenants for --tenant-quota (default: TSBOX_TENANT_LABEL)")
 	tenantQuota := fs.String("tenant-quota", os.Getenv("TSBOX_TENANT_QUOTA"), "quota per tenant, e.g. boxes=10,memory=2Gi,cpu=4,pids=1024 (default: TSBOX_TENANT_QUOTA)")
 	metricsAddr := fs.String("metrics-addr", os.Getenv("TSBOX_METRICS_ADDR"), "also serve GET /metrics (Prometheus, read-only) on this TCP address, e.g. 127.0.0.1:9464 (default: TSBOX_METRICS_ADDR)")
+	httpListen := fs.String("http-listen", "", "same as --gateway: the HTTP address for exposed boxes and tsbox.json \"http\" routes (hosts, path prefixes)")
+	httpTenantRate := fs.String("http-tenant-rate", "", "gateway requests per tenant (label --tenant-label), e.g. 100/s (burst: 2 s worth)")
+	var tenantHosts multi
+	fs.Var(&tenantHosts, "tenant-http-host", "hosts a tenant's boxes may claim: tenant=pattern[+pattern...], * = default rule, e.g. a=*.a.example+a.example (repeatable)")
+	httpMaxConns := fs.Int("http-max-conns", 1024, "open connections of the gateway at most")
+	httpMaxConnsIP := fs.Int("http-max-conns-per-ip", 64, "open connections of the gateway per client address at most")
+	httpHeaderTimeout := fs.Duration("http-header-timeout", 5*time.Second, "time a client has for the request headers (Slowloris)")
+	httpMaxHeader := fs.Int("http-max-header", 16<<10, "bytes of request line and headers at most")
 	gateway := fs.String("gateway", os.Getenv("TSBOX_GATEWAY"), "the one address for incoming HTTP: exposed boxes answer at /<box>/, e.g. 0.0.0.0:8080 (default: TSBOX_GATEWAY; off without it)")
 	usageFor(fs, "daemon [flags] | daemon stop [-f]   (tsboxd: local API for ps, logs, stats, ...)")
 	if _, ok := parsePos(fs, args, 0, 0); !ok {
@@ -128,6 +136,16 @@ func daemonCmd(args []string) int {
 		cfg.Engine = append(cfg.Engine, opts...)
 	}
 	cfg.MetricsAddr = *metricsAddr
+	if *httpListen != "" {
+		*gateway = *httpListen
+	}
+	cfg.GatewayMaxConns, cfg.GatewayMaxConnsPerIP, cfg.GatewayHeaderTimeout, cfg.GatewayMaxHeader = *httpMaxConns, *httpMaxConnsIP, *httpHeaderTimeout, *httpMaxHeader
+	if opts, err := triggerOptions(*httpTenantRate, *tenantLabel, tenantHosts); err != nil {
+		fmt.Fprintln(os.Stderr, "tsbox daemon:", err)
+		return 2
+	} else {
+		cfg.Engine = append(cfg.Engine, opts...)
+	}
 	if *gateway != "" {
 		if _, _, err := net.SplitHostPort(*gateway); err != nil {
 			fmt.Fprintf(os.Stderr, "tsbox daemon: --gateway %q: an address such as 0.0.0.0:8080\n", *gateway)

@@ -236,8 +236,16 @@ func (d *Daemon) serveGateway(ctx context.Context, addr string) (func(), error) 
 	if err != nil {
 		return nil, fmt.Errorf("gateway address %s: %w", addr, err)
 	}
-	srv := &http.Server{Handler: d.e.GatewayHandler(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 60 * time.Second,
-		WriteTimeout: 6 * time.Minute, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10,
+	ht, mh := d.cfg.GatewayHeaderTimeout, d.cfg.GatewayMaxHeader
+	if ht <= 0 {
+		ht = 10 * time.Second
+	}
+	if mh <= 0 {
+		mh = 16 << 10
+	}
+	ln = limitListener(ln, d.cfg.GatewayMaxConns, d.cfg.GatewayMaxConnsPerIP)
+	srv := &http.Server{Handler: d.e.GatewayHandler(), ReadHeaderTimeout: ht, ReadTimeout: 60 * time.Second,
+		WriteTimeout: 6 * time.Minute, IdleTimeout: 60 * time.Second, MaxHeaderBytes: mh,
 		BaseContext: func(net.Listener) context.Context { return ctx }}
 	go func() { _ = srv.Serve(ln) }()
 	d.log.Info("gateway", "addr", ln.Addr().String())

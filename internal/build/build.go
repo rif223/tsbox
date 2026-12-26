@@ -175,7 +175,7 @@ func bundle(ctx context.Context, o Options, src string) (Artifact, error) {
 	// The entry path is not in the bundle; in the random directory parallel builds do not collide.
 	entry := filepath.Join(tmp, "entry.ts")
 	// boot first: console, stdout and heartbeat are set up before script code runs.
-	entrySrc := fmt.Sprintf("import \"@tsbox/core/boot\";\nimport %q;\n", FileURL(src))
+	entrySrc := entryFor(src, FileURL(src))
 	if err := os.WriteFile(cfgPath, cfg, 0o600); err != nil {
 		return Artifact{}, err
 	}
@@ -392,11 +392,26 @@ func FileURL(p string) string {
 	return (&url.URL{Scheme: "file", Path: p}).String()
 }
 
+// workerExport finds a default export that may carry worker handlers (fetch, scheduled, queue).
+var workerExport = regexp.MustCompile(`(?m)^\s*export\s+default\b`)
+
+// entryFor is the generated entry: boot first (console, stdout and heartbeat are set up before script code
+// runs), then the script. A script with "export default" is imported as a module whose default export goes
+// to js/core/worker.ts (only then: a namespace import of a script without exports makes the bundler wrap it
+// as CommonJS).
+func entryFor(src, url string) string {
+	if b, err := os.ReadFile(src); err == nil && workerExport.Match(b) {
+		return fmt.Sprintf("import \"@tsbox/core/boot\";\nimport * as __tsboxModule from %q;\nimport { attach as __tsboxAttach } from \"@tsbox/core/worker\";\n__tsboxAttach(__tsboxModule);\n", url)
+	}
+	return fmt.Sprintf("import \"@tsbox/core/boot\";\nimport %q;\n", url)
+}
+
 // importMap is the import map for builds on the host: @tsbox/core from coreDir and the SDK modules.
 func importMap(o Options, coreDir string) ([]byte, error) {
 	imports := map[string]string{
-		"@tsbox/core":      FileURL(filepath.Join(coreDir, "mod.ts")),
-		"@tsbox/core/boot": FileURL(filepath.Join(coreDir, "boot.ts")),
+		"@tsbox/core":        FileURL(filepath.Join(coreDir, "mod.ts")),
+		"@tsbox/core/boot":   FileURL(filepath.Join(coreDir, "boot.ts")),
+		"@tsbox/core/worker": FileURL(filepath.Join(coreDir, "worker.ts")),
 	}
 	for name, p := range o.Imports {
 		abs, err := filepath.Abs(p)

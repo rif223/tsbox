@@ -26,10 +26,14 @@ import (
 // Config controls the daemon.
 type Config struct {
 	// Gateway serves the gateway (/<box>/ → exposed box) on this TCP address; "" = off.
-	Gateway  string
-	StateDir string
-	Socket   string // path of the socket
-	System   bool   // system daemon: socket 0660 for the group Group, no idle exit
+	Gateway string
+	// Limits of the gateway's server: connections in total and per client address, header timeout and size.
+	GatewayMaxConns, GatewayMaxConnsPerIP int
+	GatewayHeaderTimeout                  time.Duration
+	GatewayMaxHeader                      int
+	StateDir                              string
+	Socket                                string // path of the socket
+	System                                bool   // system daemon: socket 0660 for the group Group, no idle exit
 	// AllowDevDriver lets a system daemon start boxes with the dev driver. Off by default: under the system
 	// daemon the dev driver would run every script as root on the host, with Deno's permissions as the only
 	// boundary.
@@ -592,7 +596,9 @@ func (d *Daemon) restore(ctx context.Context) {
 		d.mu.Lock()
 		d.recs[r.name] = r
 		d.mu.Unlock()
-		if r.desired != "running" || !restartWanted(r.spec) {
+		// Boxes with http or triggers (rtbench) come back too: they start on demand and stop when idle.
+		triggered := r.spec.HTTP != nil || r.spec.Triggers != nil
+		if r.desired != "running" || (!restartWanted(r.spec) && !triggered) {
 			continue
 		}
 		d.wg.Add(1)

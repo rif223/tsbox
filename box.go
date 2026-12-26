@@ -42,6 +42,7 @@ var boxName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,47}$`)
 
 // Box is a box with its scripts.
 type Box struct {
+	trig   *boxTrig // triggers.go
 	e      *Engine
 	driver driver.Driver // runs this box (spec.Driver)
 	spec   BoxSpec
@@ -139,6 +140,9 @@ func normalize(s BoxSpec) (BoxSpec, error) {
 	s.Restart = defaultPolicy(s.Restart)
 	if s.Storage == "" {
 		s.Storage = s.Name
+	}
+	if err := validateTriggers(&s); err != nil {
+		return s, err
 	}
 	if s.Expose {
 		// Exposing a box activates @tsbox/serve, like -p does in Docker for the port.
@@ -259,7 +263,8 @@ func defaultPolicy(p RestartPolicy) RestartPolicy {
 }
 
 func newBox(e *Engine, spec BoxSpec, drv driver.Driver) *Box {
-	b := &Box{e: e, driver: drv, spec: spec, state: BoxCreated, scripts: map[string]*script{}, finished: make(chan struct{})}
+	b := &Box{e: e, driver: drv, spec: spec, state: BoxCreated, scripts: map[string]*script{}, finished: make(chan struct{}),
+		trig: &boxTrig{batches: map[string]*queueBatch{}}}
 	for i, sc := range spec.Scripts {
 		p := spec.Restart
 		if sc.Restart != nil {
@@ -1070,6 +1075,12 @@ func (b *Box) Status() BoxStatus {
 		Name: b.spec.Name, Driver: b.driver.Name(), Runtime: b.spec.Runtime, Isolated: b.driver.Isolated(), State: b.state,
 		Error: b.errMsg, Started: b.started, Limits: b.spec.Limits, Labels: b.spec.Labels,
 		SDKs: b.sdkInfo(), DroppedEvents: b.droppedEvents, Expose: b.spec.Expose, Endpoints: b.endpointsLocked(),
+	}
+	if b.spec.hasTriggers() {
+		b.trig.mu.Lock()
+		ts := b.trig.stats
+		b.trig.mu.Unlock()
+		st.Triggers = &ts
 	}
 	st.Profile, st.ProfileHash = b.spec.Profile, b.profileHash
 	if st.Profile == "" {

@@ -45,8 +45,9 @@ func bundleSandbox(ctx context.Context, o Options, src, coreDir string) (Artifac
 
 	mounts := []Mount{{Host: work, Box: boxWork}, {Host: coreDir, Box: boxCore}, {Host: ctxDir, Box: boxSrc}}
 	imports := map[string]string{
-		"@tsbox/core":      "file://" + boxCore + "/mod.ts",
-		"@tsbox/core/boot": "file://" + boxCore + "/boot.ts",
+		"@tsbox/core":        "file://" + boxCore + "/mod.ts",
+		"@tsbox/core/boot":   "file://" + boxCore + "/boot.ts",
+		"@tsbox/core/worker": "file://" + boxCore + "/worker.ts",
 	}
 	names := make([]string, 0, len(o.Imports))
 	for name := range o.Imports {
@@ -63,7 +64,7 @@ func bundleSandbox(ctx context.Context, o Options, src, coreDir string) (Artifac
 		imports[name] = "file://" + path.Join(dir, filepath.Base(mod))
 	}
 	cfg, _ := json.Marshal(map[string]any{"imports": imports})
-	entrySrc := fmt.Sprintf("import \"@tsbox/core/boot\";\nimport %q;\n", "file://"+path.Join(boxSrc, filepath.ToSlash(rel)))
+	entrySrc := entryFor(src, "file://"+path.Join(boxSrc, filepath.ToSlash(rel)))
 	if err := os.WriteFile(filepath.Join(work, "import_map.json"), cfg, 0o644); err != nil {
 		return Artifact{}, err
 	}

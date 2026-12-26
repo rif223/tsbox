@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/rif223/tsbox"
+	"github.com/rif223/tsbox/manifest"
 )
 
 // splitList splits "a,b" or "a+b" into names (empty elements dropped).
@@ -81,4 +82,34 @@ func doctorRuntime(c *checker, r tsbox.RuntimeInfo) {
 	default:
 		c.ok("runtime "+r.Name, "installed, not allowed (tsbox daemon --allow-runtime)"+note)
 	}
+}
+
+// triggerOptions turns --http-tenant-rate and --tenant-http-host into engine options.
+func triggerOptions(rate, tenantLabel string, hosts []string) ([]tsbox.Option, error) {
+	var opts []tsbox.Option
+	if rate != "" {
+		r, err := manifest.ParseRate(rate)
+		if err != nil || r <= 0 {
+			return nil, fmt.Errorf("--http-tenant-rate %q: e.g. 100/s", rate)
+		}
+		if tenantLabel == "" {
+			return nil, fmt.Errorf("--http-tenant-rate needs --tenant-label (and --tenant-quota)")
+		}
+		opts = append(opts, tsbox.WithHTTPTenantRate(r, max(1, int(2*r))))
+	}
+	if len(hosts) > 0 {
+		if tenantLabel == "" {
+			return nil, fmt.Errorf("--tenant-http-host needs --tenant-label (and --tenant-quota)")
+		}
+		m := map[string][]string{}
+		for _, h := range hosts {
+			k, v, ok := strings.Cut(h, "=")
+			if !ok || k == "" || v == "" {
+				return nil, fmt.Errorf("--tenant-http-host %q: expected tenant=pattern[+pattern...]", h)
+			}
+			m[k] = append(m[k], strings.Split(strings.ToLower(v), "+")...)
+		}
+		opts = append(opts, tsbox.WithTenantHTTPHosts(m))
+	}
+	return opts, nil
 }

@@ -73,6 +73,7 @@ type config struct {
 	logMax           int64
 	kvStore          kvstore.Store
 	quotaLabel       string
+	httpRules        httpRules // triggers.go
 	quotaFn          func(tenant string) Quota
 }
 
@@ -176,6 +177,10 @@ type Engine struct {
 	boxes   map[string]*Box
 	serve   serveState   // @tsbox/serve: open requests and limits
 	gateway gatewayState // the gateway: counters
+	queues  queueStore   // queue.go
+	trigMu  sync.Mutex
+	trigOff chan struct{}
+	tenants map[string]*bucket // gateway rate per tenant (under trigMu)
 
 	reg       *sdkreg.Registry
 	providers map[string]sdk.Provider
@@ -293,6 +298,10 @@ func New(ctx context.Context, opts ...Option) (*Engine, error) {
 	e.providers["inbox"] = inboxProvider{e}
 	e.providers[serveSDK] = serveProvider{e}
 	e.providers["cron"] = cronprov.New()
+	e.providers[triggersSDK] = triggersProvider{e}
+	e.queues = queueStore{root: filepath.Join(cfg.stateDir, "queues"), kick: make(chan struct{}, 1)}
+	e.trigOff = make(chan struct{})
+	go e.triggerLoop(e.trigOff)
 	for name, p := range cfg.providers {
 		e.providers[name] = p
 	}
@@ -489,6 +498,10 @@ func (e *Engine) Create(ctx context.Context, spec BoxSpec) (*Box, error) {
 		e.mu.Unlock()
 		return nil, fmt.Errorf("box %q already exists", spec.Name)
 	}
+	if err := e.checkClaimsLocked(spec); err != nil {
+		e.mu.Unlock()
+		return nil, err
+	}
 	if err := e.boxQuotaLocked(spec); err != nil { // under e.mu: two Creates cannot both take the last slot
 		e.mu.Unlock()
 		return nil, err
@@ -558,6 +571,13 @@ func (e *Engine) List() []BoxStatus {
 
 // Close stops all boxes and ends the event delivery.
 func (e *Engine) Close(ctx context.Context) error {
+	e.trigMu.Lock()
+	select {
+	case <-e.trigOff:
+	default:
+		close(e.trigOff)
+	}
+	e.trigMu.Unlock()
 	e.mu.Lock()
 	list := make([]*Box, 0, len(e.boxes))
 	for _, b := range e.boxes {

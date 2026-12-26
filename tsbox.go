@@ -204,6 +204,10 @@ type BoxSpec struct {
 	// activates): its scripts register endpoints with serve(handler) and serve("name", handler). The box
 	// itself keeps no network and gets no port.
 	Expose bool `json:"expose,omitempty"`
+	// HTTP routes gateway requests by host and path prefix to the script's fetch handler (triggers.go).
+	HTTP *HTTPSpec `json:"http,omitempty"`
+	// Triggers are cron schedules and queues that call scheduled(event) and queue(batch) (triggers.go).
+	Triggers *TriggerSpec `json:"triggers,omitempty"`
 }
 
 // ExitReason explains why a script ended.
@@ -356,6 +360,8 @@ type BoxStatus struct {
 	Expose bool `json:"expose,omitempty"`
 	// Endpoints the running scripts serve through the gateway ("" = /<box>/, "admin" = /<box>/admin/).
 	Endpoints []string `json:"endpoints,omitempty"`
+	// Triggers counts cron runs, wakes, idle stops and queue deliveries (boxes with http or triggers).
+	Triggers *TriggerStats `json:"triggers,omitempty"`
 }
 
 // ScriptStats are measurements of a script (RSS/threads measured by init, heap reported by the script).
