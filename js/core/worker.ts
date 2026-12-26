@@ -44,7 +44,6 @@ function fromBase64(s: string): Uint8Array {
   return out;
 }
 
-
 // ---- WebSockets (Cloudflare style) ----------------------------------------------------------------------
 // const { 0: client, 1: server } = new WebSocketPair(); server.accept();
 // server.addEventListener("message", (e) => server.send(e.data));
@@ -158,7 +157,13 @@ class TsboxWebSocket {
     }
   }
   _dispatch(type: string, ev: Any): void {
-    const on = type === "message" ? this.onmessage : type === "close" ? this.onclose : type === "error" ? this.onerror : null;
+    const on = type === "message"
+      ? this.onmessage
+      : type === "close"
+      ? this.onclose
+      : type === "error"
+      ? this.onerror
+      : null;
     for (const fn of [...(this._listeners.get(type) ?? []), ...(on ? [on] : [])]) {
       try {
         fn(ev);
@@ -291,7 +296,12 @@ async function onFetch(w: Any, env: Any, r: Incoming): Promise<void> {
     headers = [["content-type", "text/plain; charset=utf-8"]];
   }
   try {
-    await transport.call("serve", "respond", { id: r.id, status, headers, body: body.length ? toBase64(body) : undefined });
+    await transport.call("serve", "respond", {
+      id: r.id,
+      status,
+      headers,
+      body: body.length ? toBase64(body) : undefined,
+    });
   } catch (e) {
     console.error("fetch: respond failed:", e);
   }
@@ -358,8 +368,9 @@ async function onQueue(w: Any, env: Any, b: { batch: string; queue: string; mess
   }
   // delaySeconds -1: the host's exponential backoff
   const r = [...retries].map(([id, delaySeconds]) => ({ id, delaySeconds }));
-  await transport.call("triggers", "ack", { batch: b.batch, ok, error, acks: [...acks], retries: r
-  }).catch((e) => console.error("queue: ack:", e));
+  await transport.call("triggers", "ack", { batch: b.batch, ok, error, acks: [...acks], retries: r }).catch((e) =>
+    console.error("queue: ack:", e)
+  );
 }
 
 /** Called by the generated entry with the script's module namespace. */
@@ -371,7 +382,7 @@ export function attach(mod: unknown): void {
     transport.on("serve", "request", (p) => void onFetch(w, env, p as Incoming));
     transport.on("serve", "ws", (p) => sockets.get((p as Any).id)?._incoming(p as Any));
     transport.call("serve", "endpoint", { name: "" }).catch((e) =>
-      console.error("fetch: no HTTP for this box (tsbox.json \"http\"):", e)
+      console.error('fetch: no HTTP for this box (tsbox.json "http"):', e)
     );
   }
   if (typeof w.scheduled === "function") {

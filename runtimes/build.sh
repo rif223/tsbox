@@ -104,7 +104,8 @@ build_quickjs() {
   local stack=$((8 << 20)) objs=()
   local wcc=("$sdk/bin/clang" --target=wasm32-wasip1 --sysroot="$sdk/share/wasi-sysroot")
   for f in "$b/quickjs-tsbox.c" "$qjs/libregexp.c" "$qjs/libunicode.c" "$qjs/dtoa.c" "$b/runtime_js.c" "$src/sha.c" "$src/tsbox-js.c"; do
-    local o=$b/obj/$(basename "$f" .c).o
+    local o
+    o=$b/obj/$(basename "$f" .c).o
     "${wcc[@]}" "${cflags[@]}" -I"$src" -DTSBOX_WASM_STACK=$stack -D_WASI_EMULATED_SIGNAL -D_WASI_EMULATED_PROCESS_CLOCKS \
       -DTSBOX_JS_VERSION="\"$QJS_TAG+tsbox\"" -c -o "$o" "$f"
     objs+=("$o")

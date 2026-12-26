@@ -60,7 +60,10 @@ export class Transport {
     this.#redirectStdout();
     host.onUncaught((kind, err) => {
       host.setExitCode(1);
-      this.log("error", (kind === "rejection" ? "Uncaught (in promise) " : "Uncaught ") + formatError(err) + missingHint(err));
+      this.log(
+        "error",
+        (kind === "rejection" ? "Uncaught (in promise) " : "Uncaught ") + formatError(err) + missingHint(err),
+      );
     });
     // Heartbeat: if it stops, the event loop is blocked (watchdog in tsbox-init).
     host.unrefTimer(setInterval(() => this.send({ t: "alive" }), ALIVE_INTERVAL_MS));
@@ -259,7 +262,14 @@ export const transport: Transport = new Transport();
  * CompressionStream/DecompressionStream, Atomics). Feature detection keeps working (the globals stay
  * undefined); only an uncaught error that comes from using one gets a hint about the box's runtime.
  */
-const OPTIONAL_FEATURES = ["Intl", "Temporal", "CompressionStream", "DecompressionStream", "Atomics.waitAsync", "Atomics"];
+const OPTIONAL_FEATURES = [
+  "Intl",
+  "Temporal",
+  "CompressionStream",
+  "DecompressionStream",
+  "Atomics.waitAsync",
+  "Atomics",
+];
 
 function featureMissing(name: string): boolean {
   // deno-lint-ignore no-explicit-any
