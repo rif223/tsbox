@@ -44,11 +44,17 @@ func (d *Driver) Start(ctx context.Context, spec driver.Spec) (driver.Box, error
 	if err := spec.Validate(); err != nil {
 		return nil, err
 	}
-	if spec.Deno == "" {
-		return nil, errors.New("dev: Deno path missing")
+	// The dev driver runs scripts on the host: the runtime list comes from TSBOX_RUNTIME_SPEC (a runtime.json
+	// with host paths, e.g. out/runtimes/runtime.host.json), without it scripts run with the host's Deno.
+	rs := os.Getenv("TSBOX_RUNTIME_SPEC")
+	if spec.Deno == "" && rs == "" {
+		return nil, errors.New("dev: no Deno found and no TSBOX_RUNTIME_SPEC set")
 	}
-	cmd := exec.Command(spec.Init, "__init", "--deno", spec.Deno)
-	if rs := os.Getenv("TSBOX_RUNTIME_SPEC"); rs != "" { // rtbench: runtime other than Deno
+	cmd := exec.Command(spec.Init, "__init")
+	if spec.Deno != "" {
+		cmd.Args = append(cmd.Args, "--deno", spec.Deno)
+	}
+	if rs != "" {
 		cmd.Args = append(cmd.Args, "--runtime-spec", rs)
 	}
 	if spec.Runtime != "" {

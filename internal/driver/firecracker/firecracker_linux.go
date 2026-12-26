@@ -36,6 +36,7 @@ import (
 	"github.com/rif223/tsbox/internal/driver"
 	"github.com/rif223/tsbox/internal/driver/cgroup"
 	"github.com/rif223/tsbox/internal/fcproto"
+	"github.com/rif223/tsbox/internal/profile"
 )
 
 const (
@@ -55,7 +56,7 @@ const KVMDevice = "/dev/kvm"
 type Config struct {
 	Firecracker  string // default: firecracker from PATH
 	Kernel       string // guest kernel (uncompressed vmlinux with virtio, vsock, ext4, cgroup v2)
-	RootFS       string // rootfs directory of the profile "default" (with /usr/local/bin/deno)
+	RootFS       string // rootfs directory of the profile "default" (with a runtime list or Deno)
 	StateDir     string // images, VM directories, build cache
 	CgroupParent string // default cgroup.DefaultParent: /tsbox/<hash of StateDir>, below the delegated cgroup without root
 	Jailer       string // as root: the jailer binary; "" = without jailer (jail_linux.go). Without root: ignored, the user-namespace jail is always used
@@ -116,8 +117,8 @@ func New(cfg Config) (*Driver, error) {
 			return nil, fmt.Errorf("firecracker: %s not found (package e2fsprogs)", tool)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(cfg.RootFS, "usr/local/bin/deno")); err != nil {
-		return nil, fmt.Errorf("firecracker: rootfs %s contains no /usr/local/bin/deno", cfg.RootFS)
+	if !profile.Exists(cfg.RootFS) {
+		return nil, fmt.Errorf("firecracker: rootfs %s has neither a runtime list (/%s) nor /%s", cfg.RootFS, profile.RuntimeList, profile.Deno)
 	}
 	if cfg.Jailer != "" {
 		p, err := exec.LookPath(cfg.Jailer)

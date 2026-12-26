@@ -31,6 +31,8 @@ type Runtime struct {
 	Argv      []string `json:"argv"`
 	Env       []string `json:"env,omitempty"`
 	Calibrate []string `json:"calibrate,omitempty"` // idle process of about 1.5 s for the RSS baseline
+	// Builtin "deno": the image's Deno (/usr/local/bin/deno) with tsbox's own command line; Argv stays empty.
+	Builtin string `json:"builtin,omitempty"`
 	// Missing lists web platform features this runtime does not provide (informational: doctor, error hints).
 	Missing []string `json:"missing,omitempty"`
 }
@@ -83,7 +85,12 @@ func Parse(path string, b []byte) (*File, error) {
 			return nil, fmt.Errorf("%s: runtime %q listed twice", path, r.Name)
 		}
 		seen[r.Name] = true
-		if len(r.Argv) == 0 {
+		switch {
+		case r.Builtin != "" && r.Builtin != "deno":
+			return nil, fmt.Errorf("%s: runtime %q: unknown builtin %q (only deno)", path, r.Name, r.Builtin)
+		case r.Builtin != "" && len(r.Argv) > 0:
+			return nil, fmt.Errorf("%s: runtime %q: builtin and argv exclude each other", path, r.Name)
+		case r.Builtin == "" && len(r.Argv) == 0:
 			return nil, fmt.Errorf("%s: runtime %q: argv is empty", path, r.Name)
 		}
 	}

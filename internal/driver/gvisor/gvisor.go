@@ -25,6 +25,7 @@ import (
 
 	"github.com/rif223/tsbox/internal/driver"
 	"github.com/rif223/tsbox/internal/driver/cgroup"
+	"github.com/rif223/tsbox/internal/profile"
 )
 
 // Paths in the box.
@@ -37,7 +38,7 @@ const (
 // Config of the driver.
 type Config struct {
 	Runsc        string // default: runsc from PATH (sidecars in gvisor-bin/ next to it)
-	RootFS       string // read-only rootfs with /usr/local/bin/deno
+	RootFS       string // read-only rootfs with a runtime list or Deno
 	StateDir     string // bundles, runsc state, copies of tsbox-init
 	CgroupParent string // default cgroup.DefaultParent: /tsbox/<hash of StateDir>, below the delegated cgroup without root
 	// Platform is "systrap" or "kvm". Empty: systrap, or kvm if systrap cannot start a sandbox on this host
@@ -76,8 +77,8 @@ func New(cfg Config) (*Driver, error) {
 		return nil, fmt.Errorf("gvisor: runsc not found (%w). Install gVisor or use --driver dev (no isolation)", err)
 	}
 	cfg.Runsc = p
-	if _, err := os.Stat(filepath.Join(cfg.RootFS, "usr/local/bin/deno")); err != nil {
-		return nil, fmt.Errorf("gvisor: rootfs %s contains no /usr/local/bin/deno", cfg.RootFS)
+	if !profile.Exists(cfg.RootFS) {
+		return nil, fmt.Errorf("gvisor: rootfs %s has neither a runtime list (/%s) nor /%s", cfg.RootFS, profile.RuntimeList, profile.Deno)
 	}
 	if err := checkMountPoints(cfg.RootFS); err != nil {
 		return nil, err

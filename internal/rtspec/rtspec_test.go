@@ -38,3 +38,19 @@ func TestParse(t *testing.T) {
 		}
 	}
 }
+
+func TestBuiltinDeno(t *testing.T) {
+	f, err := Parse("x", []byte(`{"default":"v8","runtimes":[{"name":"v8","argv":["/v8"]},{"name":"deno","builtin":"deno"}]}`))
+	if err != nil || f.Get("deno").Builtin != "deno" {
+		t.Fatalf("%v %+v", err, f)
+	}
+	for _, bad := range []string{
+		`{"runtimes":[{"name":"x","builtin":"node"}]}`,
+		`{"runtimes":[{"name":"deno","builtin":"deno","argv":["/d"]}]}`,
+		`{"runtimes":[{"name":"x"}]}`,
+	} {
+		if _, err := Parse("x", []byte(bad)); err == nil {
+			t.Errorf("%s: accepted", bad)
+		}
+	}
+}

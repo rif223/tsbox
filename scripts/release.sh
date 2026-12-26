@@ -32,5 +32,14 @@ for t in $TARGETS; do
   fi
   rm -rf "$dir"
 done
+# The built-in runtimes (Linux amd64), if built (make runtimes): installed by tsbox setup --runtimes.
+if [ -f out/runtimes/SHA256SUMS ]; then
+  name="tsbox-runtimes_${VERSION}_linux_amd64"
+  mkdir -p "dist/$name" && cp -a out/runtimes/. "dist/$name/"
+  tar -C dist -czf "dist/$name.tar.gz" "$name"
+  rm -r "dist/$name"
+else
+  echo "note: out/runtimes missing (make runtimes): no runtime archive" >&2
+fi
 (cd dist && sha256sum ./*.tar.gz ./*.zip | sed 's| \./| |' > SHA256SUMS)
 cat dist/SHA256SUMS

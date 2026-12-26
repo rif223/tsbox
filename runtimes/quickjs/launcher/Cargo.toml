@@ -1,0 +1,21 @@
+[package]
+name = "tsbox-js-wasm"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "tsbox-js"
+path = "src/main.rs"
+
+[dependencies]
+# runtime only: no Cranelift in the box (modules come precompiled as .cwasm), no WASI crate, no async/tokio
+wasmtime = { version = "=51.0.1", default-features = false, features = ["runtime", "std"] }
+libc = "0.2"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

@@ -7,3 +7,4 @@
 # compiled Go test binaries
 *.test
 /dist/
+/out/

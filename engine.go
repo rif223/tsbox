@@ -54,6 +54,7 @@ type config struct {
 	rt               runtimeConfig // JavaScript runtime per box (runtime.go)
 	deno             string
 	init             string
+	denoErr          error // why no Deno was found (cfg.deno empty)
 	rootfs           string
 	profilesDir      string
 	oomAdj           int
@@ -235,11 +236,13 @@ func New(ctx context.Context, opts ...Option) (*Engine, error) {
 		return nil, fmt.Errorf("state directory %s: %w", cfg.stateDir, err)
 	}
 	if cfg.deno == "" {
-		d, err := denobin.Find()
-		if err != nil {
-			return nil, err
+		// Deno is optional: boxes with the runtimes v8 and quickjs are bundled with esbuild. Without Deno only the
+		// runtime deno (and deno-based SDK providers) fail, with this error.
+		if d, err := denobin.Find(); err == nil {
+			cfg.deno = d
+		} else {
+			cfg.denoErr = err
 		}
-		cfg.deno = d
 	}
 	if cfg.init == "" {
 		exe, err := os.Executable()

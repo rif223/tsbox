@@ -20,6 +20,7 @@ import (
 	"github.com/rif223/tsbox/internal/driver/firecracker"
 	"github.com/rif223/tsbox/internal/driver/gvisor"
 	"github.com/rif223/tsbox/internal/profile"
+	"github.com/rif223/tsbox/internal/rtspec"
 	"github.com/rif223/tsbox/scripts"
 )
 
@@ -138,12 +139,15 @@ func doctorLinux(c *checker, root bool, state string) []string {
 	}
 
 	rfs := rootfsDir()
-	if _, err := os.Stat(filepath.Join(rfs, profile.Deno)); err != nil {
-		c.warn("rootfs", rfs+": no /usr/local/bin/deno (tsbox setup or scripts/build-rootfs.sh)")
+	if !profile.Exists(rfs) {
+		c.warn("rootfs", rfs+": neither /etc/tsbox/runtime.json nor /usr/local/bin/deno (tsbox setup or scripts/build-rootfs.sh)")
 	}
 	for _, p := range profileSet().List() {
-		st, _ := os.Stat(filepath.Join(p.Path, profile.Deno))
-		c.ok("profile "+p.Name, fmt.Sprintf("%s (Debian %s, Deno %s, %d entries, hash %s)", p.Path, p.Debian, human(st.Size()), p.Entries, p.Hash))
+		what := "runtimes " + strings.Join(imageRuntimeNames(p.Path), ", ")
+		if st, err := os.Stat(filepath.Join(p.Path, profile.Deno)); err == nil {
+			what += ", Deno " + human(st.Size())
+		}
+		c.ok("profile "+p.Name, fmt.Sprintf("%s (Debian %s, %s, %d entries, hash %s)", p.Path, p.Debian, what, p.Entries, p.Hash))
 	}
 
 	if _, err := user.LookupGroup("tsbox"); err != nil {
@@ -373,6 +377,8 @@ func setupCmd(args []string) int {
 	fs := flag.NewFlagSet("setup", flag.ContinueOnError)
 	dry := fs.Bool("dry-run", false, "only show what would happen")
 	noRootfs := fs.Bool("no-rootfs", false, "do not build the rootfs")
+	runtimes := fs.String("runtimes", os.Getenv("TSBOX_RUNTIMES"), "built runtimes for the rootfs (out/runtimes of make runtimes, or the unpacked release archive; default: TSBOX_RUNTIMES, else <tsbox>/../lib/tsbox/runtimes)")
+	withDeno := fs.Bool("deno", false, "also put the host's Deno into the rootfs (runtime deno, tsbox daemon --allow-runtime deno)")
 	noSystemd := fs.Bool("no-systemd", false, "no systemd unit")
 	withFC := fs.Bool("firecracker", false, "also install the firecracker binary and the guest kernel (optional driver)")
 	force := fs.Bool("force", false, "replace an existing systemd unit that differs")
@@ -410,12 +416,29 @@ func setupCmd(args []string) int {
 	}
 	rfs := rootfsDir()
 	if !*noRootfs {
-		if _, err := os.Stat(filepath.Join(rfs, "usr/local/bin/deno")); err == nil {
+		if profile.Exists(rfs) {
 			fmt.Println("== rootfs present:", rfs)
 		} else {
-			deno, err := denobin.Find()
-			if err != nil {
-				return fail(err)
+			// The built-in runtimes (make runtimes, or the release archive tsbox-runtimes-*.tar.gz unpacked);
+			// Deno only with --deno (runtime deno) or when there are no runtimes (an image like before).
+			rts := *runtimes
+			if rts == "" {
+				rts = defaultRuntimesDir()
+			}
+			deno := ""
+			if *withDeno || rts == "" {
+				d, err := denobin.Find()
+				if err != nil {
+					if rts == "" {
+						return fail(fmt.Errorf("no built-in runtimes found (--runtimes <dir>, TSBOX_RUNTIMES) and %w", err))
+					}
+					return fail(err)
+				}
+				deno = d
+			}
+			if rts == "" {
+				rts = "none"
+				fmt.Println("== no built-in runtimes found (--runtimes <dir>): the image gets Deno only")
 			}
 			script := filepath.Join(os.TempDir(), "tsbox-build-rootfs.sh")
 			if !*dry {
@@ -426,7 +449,8 @@ func setupCmd(args []string) int {
 			}
 			os.Setenv("OUT", rfs)
 			os.Setenv("DENO", deno)
-			if err := step("build the rootfs (debootstrap + Deno) at "+rfs, "bash", script); err != nil {
+			os.Setenv("RUNTIMES", rts)
+			if err := step("build the rootfs (debootstrap + runtimes) at "+rfs, "bash", script); err != nil {
 				return fail(err)
 			}
 		}
@@ -511,4 +535,26 @@ func installUnit(step stepFunc, dry, force bool, rfs string) error {
 	}
 	// restart, not start: a running daemon would keep the old binary and settings.
 	return step("(re)start tsboxd", "systemctl", "restart", "tsboxd")
+}
+
+// defaultRuntimesDir is <dir of tsbox>/../lib/tsbox/runtimes if it holds built runtimes, else "".
+func defaultRuntimesDir() string {
+	exe, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	d := filepath.Join(filepath.Dir(exe), "..", "lib", "tsbox", "runtimes")
+	if _, err := os.Stat(filepath.Join(d, "SHA256SUMS")); err != nil {
+		return ""
+	}
+	return filepath.Clean(d)
+}
+
+// imageRuntimeNames lists the runtimes of an image ("deno" for an image without runtime list).
+func imageRuntimeNames(dir string) []string {
+	f, err := rtspec.Load(filepath.Join(dir, rtspec.ImagePath))
+	if err != nil || f == nil {
+		return []string{"deno"}
+	}
+	return f.Names()
 }

@@ -260,7 +260,7 @@ func (s *initState) start(sid string, st proto.Start) {
 
 func (s *initState) command(sid string, st proto.Start) *exec.Cmd {
 	args := st.DebugExec
-	if len(args) == 0 && s.rt != nil {
+	if len(args) == 0 && s.rt != nil && s.rt.Builtin == "" {
 		for _, a := range s.rt.Argv {
 			if a == "{params}" && len(st.Params) == 0 {
 				continue
@@ -377,7 +377,7 @@ func (s *initState) calibrate() int64 {
 	cmd := exec.Command(s.self, "__exec", "999", "0", "--", s.deno, "eval", "--no-config",
 		"await new Promise((r) => setTimeout(r, 1500))")
 	cmd.Env = scriptEnv(s.uidMode)
-	if s.rt != nil {
+	if s.rt != nil && s.rt.Builtin == "" {
 		if len(s.rt.Calibrate) == 0 {
 			return 0
 		}

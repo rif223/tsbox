@@ -17,8 +17,22 @@ import (
 // Default is the name of the default profile.
 const Default = "default"
 
-// Deno is the path of Deno in every profile.
+// Deno is the path of Deno in a profile (images with the runtime deno, and the Deno-only images of earlier
+// releases).
 const Deno = "usr/local/bin/deno"
+
+// RuntimeList is the path of the runtime list in a profile (images with the built-in runtimes).
+const RuntimeList = "etc/tsbox/runtime.json"
+
+// Exists reports whether dir is a box image: it has a runtime list or Deno.
+func Exists(dir string) bool {
+	for _, m := range []string{RuntimeList, Deno} {
+		if _, err := os.Stat(filepath.Join(dir, m)); err == nil {
+			return true
+		}
+	}
+	return false
+}
 
 var namePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]{0,31}$`)
 
@@ -62,11 +76,11 @@ func (s Set) Resolve(name string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if _, err := os.Stat(filepath.Join(p, Deno)); err != nil {
+	if !Exists(p) {
 		if name == "" {
 			name = Default
 		}
-		return "", fmt.Errorf("profile %q not found: %s missing (scripts/build-rootfs.sh with PROFILE=%s)", name, filepath.Join(p, Deno), name)
+		return "", fmt.Errorf("profile %q not found: %s has neither %s nor %s (scripts/build-rootfs.sh with PROFILE=%s)", name, p, RuntimeList, Deno, name)
 	}
 	return p, nil
 }
@@ -75,7 +89,7 @@ func (s Set) Resolve(name string) (string, error) {
 func (s Set) List() []Info {
 	var out []Info
 	add := func(name, dir string) {
-		if _, err := os.Stat(filepath.Join(dir, Deno)); err != nil {
+		if !Exists(dir) {
 			return
 		}
 		h, n, _ := Hash(dir)

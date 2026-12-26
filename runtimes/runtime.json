@@ -1,0 +1,20 @@
+{
+  "default": "v8",
+  "runtimes": [
+    {
+      "name": "v8",
+      "argv": ["/opt/tsbox/rt/v8/tsbox-js", "--heap-mib", "{heapMiB}", "{artifact}", "{sid}", "{params}"],
+      "calibrate": ["/opt/tsbox/rt/v8/tsbox-js", "--idle-ms", "1500"]
+    },
+    {
+      "name": "quickjs",
+      "argv": ["/opt/tsbox/rt/quickjs/tsbox-js", "--heap-mib", "{heapMiB}", "{artifact}", "{sid}", "{params}"],
+      "calibrate": ["/opt/tsbox/rt/quickjs/tsbox-js", "--idle-ms", "1500"],
+      "missing": ["Intl", "Temporal", "CompressionStream", "DecompressionStream", "Atomics"]
+    },
+    {
+      "name": "deno",
+      "builtin": "deno"
+    }
+  ]
+}
