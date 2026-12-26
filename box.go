@@ -318,7 +318,10 @@ func (b *Box) build(ctx context.Context) error {
 				errs[i] = ctx.Err()
 				return
 			}
-			if errs[i] = b.buildScript(ctx, s, adir); errs[i] != nil {
+			b.e.storeUse.RLock() // the store entry must stay until it is copied (Engine.pruneStore)
+			errs[i] = b.buildScript(ctx, s, adir)
+			b.e.storeUse.RUnlock()
+			if errs[i] != nil {
 				errs[i] = fmt.Errorf("script %q: %w", name, errs[i])
 				cancel()
 			}
@@ -334,6 +337,9 @@ func (b *Box) build(ctx context.Context) error {
 	return first
 }
 
+// testAfterBundle runs in buildScript between the bundle and the copy of the artifact (tests only).
+var testAfterBundle func(*Engine)
+
 // buildParallel limits parallel builds of one box; Engine.buildSlots limits real builds of all boxes.
 func buildParallel() int { return max(1, min(4, runtime.GOMAXPROCS(0))) }
 
@@ -346,6 +352,9 @@ func (b *Box) buildScript(ctx context.Context, s *script, adir string) error {
 	if b.checkOnly {
 		s.artifact = a
 		return nil
+	}
+	if testAfterBundle != nil {
+		testAfterBundle(b.e)
 	}
 	data, err := os.ReadFile(a.Path)
 	if err != nil {

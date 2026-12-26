@@ -209,6 +209,9 @@ type Engine struct {
 	quotaMu    sync.Mutex             // serializes quota check and start, so two starts cannot both fit
 	buildSlots map[bool]chan struct{} // real builds at the same time, per isolating (true) or not
 	pruned     atomic.Int64           // UnixNano of the last cleanup of the artifact store
+	// storeUse: a build holds it for reading from its bundle until its artifact is copied into the box
+	// directory; the cleanup of the artifact store takes it for writing (see pruneStore).
+	storeUse sync.RWMutex
 }
 
 // New creates an engine. It loads no driver yet: every box names its own (BoxSpec.Driver).
@@ -774,15 +777,27 @@ func buildSlots(isolated bool) int {
 	return max(1, min(4, runtime.GOMAXPROCS(0)))
 }
 
-// pruneStore removes unused entries of the artifact store, at most once per hour and engine.
+// pruneStore removes unused entries of the artifact store, at most once per hour and engine. It runs in the
+// background once no build is between its bundle and the copy of its artifact: after a daemon restart all
+// boxes are restored at once, and the cleanup after the first build used to remove an old store entry that
+// another box had just got from the build cache and was about to copy ("open .../sha256/<hash>.js: no such
+// file or directory", the box was not restored).
 func (e *Engine) pruneStore(dir string) {
 	now, last := time.Now().UnixNano(), e.pruned.Load()
 	if now-last < int64(time.Hour) || !e.pruned.CompareAndSwap(last, now) {
 		return
 	}
-	if n := build.Prune(dir, build.PruneAge); n > 0 {
+	go e.prune(dir, build.PruneAge)
+}
+
+func (e *Engine) prune(dir string, maxAge time.Duration) int {
+	e.storeUse.Lock()
+	defer e.storeUse.Unlock()
+	n := build.Prune(dir, maxAge)
+	if n > 0 {
 		e.cfg.logger.Info("artifact store cleaned up", "removed", n)
 	}
+	return n
 }
 
 // sandboxBuilder: drivers that build in a sandbox of their own (gvisor, firecracker) and use profiles.
