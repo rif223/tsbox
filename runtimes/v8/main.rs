@@ -964,6 +964,8 @@ fn report_exception(scope: &mut v8::PinScope, kind: &str, exc: v8::Local<v8::Val
 
 /// Calls f(args); an exception goes to the uncaught handler.
 fn call_js(scope: &mut v8::PinScope, f: &v8::Global<v8::Function>, args: &[v8::Local<v8::Value>]) {
+  // Own handle scope: the handles of a call die with it (the caller's loop runs for the process lifetime).
+  v8::scope!(let scope, scope);
   let f = v8::Local::new(scope, f);
   let undef = v8::undefined(scope);
   let exc = {
@@ -999,10 +1001,14 @@ fn microtasks(scope: &mut v8::PinScope) {
   }
 }
 
-fn event_loop(scope: &mut v8::PinScope) -> i32 {
+fn event_loop(outer: &mut v8::PinScope) -> i32 {
   let mut buf = vec![0u8; 64 * 1024];
   let mut main_done = false;
   loop {
+    // A handle scope per turn: Locals created here (stdin chunks, timer ids, the main promise) would otherwise
+    // live in the outer scope until the process ends, together with what they reference (an ArrayBuffer per
+    // stdin chunk): steady growth outside the JS heap.
+    v8::scope!(let scope, outer);
     microtasks(scope);
     if !main_done {
       if let Some(p) = st(|s| s.main_promise.clone()) {
@@ -1102,8 +1108,8 @@ fn event_loop(scope: &mut v8::PinScope) -> i32 {
     return 1;
   }
   if let Some(cb) = st(|s| s.cb_unload.clone()) {
-    call_js(scope, &cb, &[]);
-    microtasks(scope);
+    call_js(outer, &cb, &[]);
+    microtasks(outer);
   }
   st(|s| s.exit_code)
 }
