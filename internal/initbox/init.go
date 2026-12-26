@@ -11,6 +11,7 @@ package initbox
 
 import (
 	"bufio"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -42,7 +43,36 @@ const (
 // SIDPattern are valid script names (they end up in argv and logs).
 var SIDPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$`)
 
+// RuntimeSpec (rtbench) replaces Deno by another JavaScript runtime. init reads it from --runtime-spec
+// (default /etc/tsbox/runtime.json in the box's rootfs). Placeholders in argv: {artifact}, {sid}, {params}
+// (the element is dropped when there are no parameters), {heapMiB}. See rtbench/CONTRACT.md.
+type RuntimeSpec struct {
+	Name      string   `json:"name"`
+	Argv      []string `json:"argv"`
+	Env       []string `json:"env"`
+	Calibrate []string `json:"calibrate"` // idle process of about 1.5 s for the RSS baseline
+}
+
+func loadRuntimeSpec(path string) (*RuntimeSpec, error) {
+	b, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var rs RuntimeSpec
+	if err := json.Unmarshal(b, &rs); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	if len(rs.Argv) == 0 {
+		return nil, fmt.Errorf("%s: argv is empty", path)
+	}
+	return &rs, nil
+}
+
 type initState struct {
+	rt       *RuntimeSpec
 	deno     string
 	uidMode  bool
 	self     string
@@ -59,6 +89,7 @@ func Main(args []string) int {
 	fs := flag.NewFlagSet("__init", flag.ContinueOnError)
 	deno := fs.String("deno", "/usr/local/bin/deno", "Deno in the box")
 	uidMode := fs.Bool("uid-mode", false, "start every script with its own UID (needs SETUID/SETGID/KILL)")
+	rtSpec := fs.String("runtime-spec", "/etc/tsbox/runtime.json", "runtime other than Deno (rtbench), used if the file exists")
 	baseline := fs.Int64("baseline-rss", 0, "VmRSS of an empty Deno measured by an earlier start (0 = measure now)")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -69,6 +100,10 @@ func Main(args []string) int {
 		return 1
 	}
 	s := &initState{deno: *deno, uidMode: *uidMode, self: self, out: &hostWriter{w: os.Stdout}, procs: map[string]*scriptProc{}}
+	if s.rt, err = loadRuntimeSpec(*rtSpec); err != nil {
+		fmt.Fprintln(os.Stderr, "tsbox-init:", err)
+		return 1
+	}
 	if s.uidMode && !hasRssAnon() {
 		// Measuring costs about a second before hello; the host passes the value of an earlier start of the same
 		// rootfs and init (Engine.baselineRSS).
@@ -207,6 +242,18 @@ func (s *initState) start(sid string, st proto.Start) {
 
 func (s *initState) command(sid string, st proto.Start) *exec.Cmd {
 	args := st.DebugExec
+	if len(args) == 0 && s.rt != nil {
+		for _, a := range s.rt.Argv {
+			if a == "{params}" && len(st.Params) == 0 {
+				continue
+			}
+			a = strings.ReplaceAll(a, "{artifact}", st.Artifact)
+			a = strings.ReplaceAll(a, "{sid}", sid)
+			a = strings.ReplaceAll(a, "{heapMiB}", strconv.Itoa(max(st.HeapMiB, 16)))
+			a = strings.ReplaceAll(a, "{params}", string(st.Params))
+			args = append(args, a)
+		}
+	}
 	if len(args) == 0 {
 		args = []string{s.deno, "run", "--no-prompt", "--no-config", "--no-lock", "--no-remote", "--no-npm",
 			"--allow-read=" + st.Artifact, fmt.Sprintf("--v8-flags=--max-old-space-size=%d", max(st.HeapMiB, 16)),
@@ -224,6 +271,9 @@ func (s *initState) command(sid string, st proto.Start) *exec.Cmd {
 	}
 	cmd := exec.Command(args[0], args[1:]...)
 	cmd.Env = scriptEnv(s.uidMode)
+	if s.rt != nil {
+		cmd.Env = append(cmd.Env, s.rt.Env...)
+	}
 	return cmd
 }
 
@@ -309,6 +359,13 @@ func (s *initState) calibrate() int64 {
 	cmd := exec.Command(s.self, "__exec", "999", "0", "--", s.deno, "eval", "--no-config",
 		"await new Promise((r) => setTimeout(r, 1500))")
 	cmd.Env = scriptEnv(s.uidMode)
+	if s.rt != nil {
+		if len(s.rt.Calibrate) == 0 {
+			return 0
+		}
+		cmd = exec.Command(s.self, append([]string{"__exec", "999", "0", "--"}, s.rt.Calibrate...)...)
+		cmd.Env = append(scriptEnv(s.uidMode), s.rt.Env...)
+	}
 	if err := cmd.Start(); err != nil {
 		return 0
 	}

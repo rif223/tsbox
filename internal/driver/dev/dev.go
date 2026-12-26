@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"sync"
@@ -47,6 +48,9 @@ func (d *Driver) Start(ctx context.Context, spec driver.Spec) (driver.Box, error
 		return nil, errors.New("dev: Deno path missing")
 	}
 	cmd := exec.Command(spec.Init, "__init", "--deno", spec.Deno)
+	if rs := os.Getenv("TSBOX_RUNTIME_SPEC"); rs != "" { // rtbench: runtime other than Deno
+		cmd.Args = append(cmd.Args, "--runtime-spec", rs)
+	}
 	cmd.Dir = spec.ArtifactsDir
 	cmd.Env = minimalEnv()
 	prepare(cmd)

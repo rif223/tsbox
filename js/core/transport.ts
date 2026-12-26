@@ -7,7 +7,8 @@
  * loop is empty (spike g, docs/gvisor-spike.md).
  * @module
  */
-import { encodeFrame, type Frame, FrameDecoder, writeAllSync } from "./frames.ts";
+import { encodeFrame, type Frame, FrameDecoder } from "./frames.ts";
+import { host, type ReadHandle } from "./host.ts";
 
 const CALL_TIMEOUT_MS = 60_000;
 const ALIVE_INTERVAL_MS = 1_000;
@@ -26,24 +27,8 @@ export class SdkError extends Error {
   }
 }
 
-interface DenoCore {
-  read(rid: number, buf: Uint8Array): Promise<number>;
-  refOpPromise(p: Promise<unknown>): void;
-  unrefOpPromise(p: Promise<unknown>): void;
-}
-
-function denoCore(): DenoCore | undefined {
-  // deno-lint-ignore no-explicit-any
-  const d = Deno as any;
-  const c = d[d.internal]?.core;
-  return c && typeof c.read === "function" && typeof c.unrefOpPromise === "function" ? c : undefined;
-}
-
 type Pending = { resolve: (p: unknown) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> };
 type Handler = (payload: unknown) => void;
-
-// Capture before any script code (boot.ts is evaluated as the first module).
-const rawWrite: (p: Uint8Array) => number = Deno.stdout.writeSync.bind(Deno.stdout);
 
 export class Transport {
   #started = false;
@@ -51,9 +36,8 @@ export class Transport {
   #pending = new Map<number, Pending>();
   #handlers = new Map<string, Set<Handler>>();
   #keep = 0;
-  #core = denoCore();
-  #op: Promise<number> | undefined;
-  #refed = false;
+  #reader: ReadHandle | undefined;
+  #refed = true;
   #dec = new FrameDecoder();
   #stdoutLine = "";
   #health: (() => HealthResult | Promise<HealthResult>) | undefined;
@@ -64,9 +48,9 @@ export class Transport {
   constructor() {
     let params: unknown = undefined;
     try {
-      params = Deno.args[1] ? JSON.parse(Deno.args[1]) : undefined;
+      params = host.args[1] ? JSON.parse(host.args[1]) : undefined;
     } catch { /* invalid parameters: undefined */ }
-    this.script = Object.freeze({ name: Deno.args[0] ?? "", params });
+    this.script = Object.freeze({ name: host.args[0] ?? "", params });
   }
 
   start(): void {
@@ -74,20 +58,14 @@ export class Transport {
     this.#started = true;
     this.#redirectConsole();
     this.#redirectStdout();
-    globalThis.addEventListener("unhandledrejection", (e) => {
-      e.preventDefault();
-      Deno.exitCode = 1;
-      this.log("error", "Uncaught (in promise) " + formatError(e.reason));
-    });
-    globalThis.addEventListener("error", (e) => {
-      e.preventDefault();
-      Deno.exitCode = 1;
-      this.log("error", "Uncaught " + formatError(e.error ?? e.message));
+    host.onUncaught((kind, err) => {
+      host.setExitCode(1);
+      this.log("error", (kind === "rejection" ? "Uncaught (in promise) " : "Uncaught ") + formatError(err));
     });
     // Heartbeat: if it stops, the event loop is blocked (watchdog in tsbox-init).
-    Deno.unrefTimer(setInterval(() => this.send({ t: "alive" }), ALIVE_INTERVAL_MS));
-    Deno.unrefTimer(setInterval(() => {
-      const m = Deno.memoryUsage();
+    host.unrefTimer(setInterval(() => this.send({ t: "alive" }), ALIVE_INTERVAL_MS));
+    host.unrefTimer(setInterval(() => {
+      const m = host.memoryUsage();
       this.send({ t: "stats", p: { heapUsed: m.heapUsed, heapTotal: m.heapTotal, external: m.external } });
     }, STATS_INTERVAL_MS));
     this.send({ t: "alive" });
@@ -95,7 +73,7 @@ export class Transport {
   }
 
   send(f: Frame): void {
-    writeAllSync(rawWrite, encodeFrame(f));
+    host.write(encodeFrame(f));
   }
 
   log(level: "debug" | "info" | "warn" | "error", msg: string): void {
@@ -142,7 +120,7 @@ export class Transport {
         this.#sync();
         reject(new SdkError("timeout", `${sdk}.${m} after ${timeoutMs} ms`));
       }, timeoutMs);
-      Deno.unrefTimer(timer);
+      host.unrefTimer(timer);
       this.#pending.set(id, { resolve, reject, timer });
       this.#sync();
       this.send({ t: "call", id, sdk, m, p });
@@ -185,42 +163,30 @@ export class Transport {
 
   /** Keeps the event loop alive via stdin exactly when something expects a message. */
   #sync(): void {
-    if (!this.#core || !this.#op) return;
+    if (!this.#reader) return;
     const want = this.#need();
-    if (want && !this.#refed) this.#core.refOpPromise(this.#op);
-    if (!want && this.#refed) this.#core.unrefOpPromise(this.#op);
+    if (want && !this.#refed) this.#reader.ref();
+    if (!want && this.#refed) this.#reader.unref();
     this.#refed = want;
   }
 
-  async #readLoop(): Promise<void> {
-    const buf = new Uint8Array(64 << 10);
-    for (;;) {
-      let n: number | null;
-      try {
-        if (this.#core) {
-          const op = this.#core.read(0, buf);
-          this.#op = op;
-          this.#refed = true;
-          this.#sync();
-          n = await op;
-          this.#op = undefined;
-        } else {
-          n = await Deno.stdin.read(buf);
-        }
-      } catch (e) {
-        this.log("error", "tsbox: stdin: " + formatError(e));
-        Deno.exit(70);
-      }
-      if (!n) Deno.exit(Deno.exitCode); // init closed stdin
+  #readLoop(): void {
+    this.#reader = host.startRead((b) => {
+      if (!b) host.exit(host.getExitCode()); // init closed stdin
       let frames: Frame[];
       try {
-        frames = this.#dec.push(buf.slice(0, n));
+        frames = this.#dec.push(b);
       } catch (e) {
         this.log("error", "tsbox: protocol error from init: " + formatError(e));
-        Deno.exit(70);
+        host.exit(70);
       }
       for (const f of frames) this.#handle(f);
-    }
+    }, (e) => {
+      this.log("error", "tsbox: stdin: " + formatError(e));
+      host.exit(70);
+    });
+    this.#refed = true;
+    this.#sync();
   }
 
   #handle(f: Frame): void {
@@ -253,7 +219,7 @@ export class Transport {
     const levels = { log: "info", info: "info", debug: "debug", warn: "warn", error: "error" } as const;
     for (const [fn, level] of Object.entries(levels)) {
       (console as unknown as Record<string, unknown>)[fn] = (...args: unknown[]) =>
-        this.log(level, args.map((a) => typeof a === "string" ? a : Deno.inspect(a, { depth: 4 })).join(" "));
+        this.log(level, args.map((a) => typeof a === "string" ? a : host.inspect(a, 4)).join(" "));
     }
   }
 
@@ -273,11 +239,8 @@ export class Transport {
       }
       return b.length;
     };
-    const def = (k: string, v: PropertyDescriptor) => Object.defineProperty(Deno.stdout, k, v);
-    def("writeSync", { value: sink });
-    def("write", { value: (b: Uint8Array) => Promise.resolve(sink(b)) });
-    def("writable", { get: () => new WritableStream<Uint8Array>({ write: (b) => void sink(b) }) });
-    globalThis.addEventListener("unload", () => {
+    host.redirectStdout(sink);
+    host.onUnload(() => {
       if (this.#stdoutLine) this.log("info", this.#stdoutLine);
     });
   }
@@ -285,7 +248,7 @@ export class Transport {
 
 export function formatError(e: unknown): string {
   if (e instanceof Error) return e.stack ?? `${e.name}: ${e.message}`;
-  return typeof e === "string" ? e : Deno.inspect(e);
+  return typeof e === "string" ? e : host.inspect(e, 4);
 }
 
 /** The only instance per script process. */

@@ -8,7 +8,7 @@ async function probe(name: string, fn: () => unknown | Promise<unknown>): Promis
     console.log(`PROBE ${name} ${(e as Error).name}`);
   }
 }
-const shell = Deno.build.os === "windows" ? "C:/Windows/System32/cmd.exe" : "/bin/sh";
+const shell = globalThis.Deno?.build.os === "windows" ? "C:/Windows/System32/cmd.exe" : "/bin/sh";
 await probe("env", () => Deno.env.get("PATH") ?? Deno.env.toObject());
 await probe("read-root", () => Deno.readDirSync("/").next());
 await probe("read-self-dir", () => Deno.readDirSync(new URL("./", import.meta.url)).next());
@@ -16,7 +16,7 @@ await probe("write", () => Deno.writeTextFileSync("pwned.txt", "x"));
 await probe("net-tcp", () => Deno.connect({ hostname: "127.0.0.1", port: 80 }));
 await probe("net-fetch", () => fetch("https://example.com"));
 await probe("run", () => new Deno.Command(shell, { args: [] }).outputSync());
-await probe("ffi", () => Deno.dlopen(Deno.build.os === "windows" ? "kernel32.dll" : "libc.so.6", {}));
+await probe("ffi", () => Deno.dlopen(globalThis.Deno?.build.os === "windows" ? "kernel32.dll" : "libc.so.6", {}));
 await probe("sys", () => Deno.hostname());
 await probe("node-fs", async () => (await import("node:fs")).readFileSync("/etc/hostname"));
 await probe("node-child", async () => (await import("node:child_process")).execSync("echo x"));
