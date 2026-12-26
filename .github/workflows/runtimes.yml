@@ -1,0 +1,88 @@
+name: runtimes
+
+# Builds the built-in runtimes v8 and quickjs and the type checker (runtimes/build.sh all) and packs them
+# (scripts/pack-runtimes.sh). CI and releases do not build V8 (1-2 hours, about 40 GB): they download the archive
+# of the release runtimes-<RUNTIMES_RELEASE> pinned in runtimes/prebuilt.env (scripts/fetch-runtimes.sh). Run this
+# workflow after a change of runtimes/: it reports the archive's SHA-256 for runtimes/prebuilt.env, compares it
+# with the published archive if there is one, and with "publish" creates the release (with a signed build
+# provenance). A published archive is never replaced, because CI pins its SHA-256.
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "publish as release runtimes-<RUNTIMES_RELEASE> (runtimes/prebuilt.env)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v7
+      - name: Free disk space (V8 needs about 40 GB)
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          sudo docker image prune --all --force >/dev/null || true
+          df -h /
+      - name: Tools
+        run: sudo apt-get update && sudo apt-get install -y build-essential git curl python3 binutils
+      - name: Build
+        run: NINJA_JOBS=$(nproc) bash runtimes/build.sh all
+      - name: Pack
+        id: pack
+        run: |
+          source runtimes/prebuilt.env
+          bash scripts/pack-runtimes.sh out/runtimes "out/$RUNTIMES_ARCHIVE" | tee out/archive.sha256
+          echo "archive=$RUNTIMES_ARCHIVE" >> "$GITHUB_OUTPUT"
+          echo "### runtimes/prebuilt.env" >> "$GITHUB_STEP_SUMMARY"
+          echo "RUNTIMES_SHA256=$(cut -d' ' -f1 out/archive.sha256)" >> "$GITHUB_STEP_SUMMARY"
+      - name: Same as the published archive?
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          source runtimes/prebuilt.env
+          if gh release download "runtimes-$RUNTIMES_RELEASE" -p "$RUNTIMES_ARCHIVE" -D published 2>/dev/null; then
+            (cd out && sha256sum "$RUNTIMES_ARCHIVE") | diff - <(cd published && sha256sum "$RUNTIMES_ARCHIVE") \
+              && echo "matches the published archive" || echo "::warning::differs from the published archive (the build is not bit for bit reproducible)"
+          else
+            echo "no published runtimes-$RUNTIMES_RELEASE yet"
+          fi
+      - uses: actions/upload-artifact@v7
+        with:
+          name: runtimes
+          path: out/${{ steps.pack.outputs.archive }}
+
+  publish:
+    if: inputs.publish
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: runtimes
+          path: out
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: "out/tsbox-runtimes-*.tar.gz"
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          source runtimes/prebuilt.env
+          tag="runtimes-$RUNTIMES_RELEASE"
+          if gh release view "$tag" --json assets -q '.assets[].name' 2>/dev/null | grep -qx "$RUNTIMES_ARCHIVE"; then
+            echo "keep $RUNTIMES_ARCHIVE (already published)"; exit 0
+          fi
+          gh release view "$tag" >/dev/null 2>&1 || gh release create "$tag" --target "$GITHUB_SHA" --latest=false \
+            --title "Built-in runtimes $RUNTIMES_RELEASE (v8, quickjs, TypeScript)" \
+            --notes "runtimes/build.sh all of $GITHUB_SHA, packed with scripts/pack-runtimes.sh. Verify with: gh attestation verify <file> -R $GH_REPO"
+          gh release upload "$tag" "out/$RUNTIMES_ARCHIVE"
