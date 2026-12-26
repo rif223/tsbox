@@ -14,7 +14,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"github.com/rif223/tsbox/internal/reseed"
 	"io"
 	"os"
 	"os/exec"
@@ -37,17 +36,16 @@ const (
 	pstatsEvery    = 5 * time.Second
 	startupGrace   = 10 * time.Second // the first heartbeat may come this much later
 	maxStderrLine  = 4096
-	scriptQueueLen = 256     // frames towards the script's stdin
-	scriptQueueMax = 4 << 20 // bytes towards the script's stdin
+	scriptQueueMax = 4 << 20 // bytes towards the script's stdin (the only limit: see scriptProc.deliver)
 )
 
 // SIDPattern are valid script names (they end up in argv and logs).
 var SIDPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$`)
 
-// RuntimeSpec (rtbench) replaces Deno by another JavaScript runtime. init reads the image's runtime list from
+// RuntimeSpec replaces Deno by another JavaScript runtime. init reads the image's runtime list from
 // --runtime-spec (default /etc/tsbox/runtime.json in the box's rootfs, see package rtspec) and picks the one
 // named by --runtime (default: the list's default). Placeholders in argv: {artifact}, {sid}, {params} (the
-// element is dropped when there are no parameters), {heapMiB}. See rtbench/CONTRACT.md.
+// element is dropped when there are no parameters), {heapMiB}. See docs/runtimes.md.
 type RuntimeSpec = rtspec.Runtime
 
 // loadRuntimeSpec returns the runtime name of the list in path (nil: no list, the image only has Deno).
@@ -91,10 +89,9 @@ func Main(args []string) int {
 	fs := flag.NewFlagSet("__init", flag.ContinueOnError)
 	deno := fs.String("deno", "/usr/local/bin/deno", "Deno in the box")
 	uidMode := fs.Bool("uid-mode", false, "start every script with its own UID (needs SETUID/SETGID/KILL)")
-	rtSpec := fs.String("runtime-spec", "/etc/tsbox/runtime.json", "runtime other than Deno (rtbench), used if the file exists")
+	rtSpec := fs.String("runtime-spec", "/etc/tsbox/runtime.json", "runtime list of the image (docs/runtimes.md); without it scripts run with Deno")
 	rtName := fs.String("runtime", "", "name of the runtime in the --runtime-spec list (default: the list's default)")
 	baseline := fs.Int64("baseline-rss", 0, "VmRSS of an empty Deno measured by an earlier start (0 = measure now)")
-	template := fs.Bool("snapshot-template", false, "rtbench: start as the template of a snapshot: warm the runtime, say hello, wait for resume")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -116,20 +113,6 @@ func Main(args []string) int {
 		}
 	}
 	br := bufio.NewReaderSize(os.Stdin, 64<<10)
-	if *template {
-		// The snapshot is taken while init waits here: no script ran, no artifact is there (/artifacts is
-		// empty), so a restored box carries nothing of another box. The runtime was loaded once (page cache).
-		s.warm()
-		s.out.send(&proto.Frame{T: proto.THello, P: proto.Raw(proto.Hello{Proto: proto.Version, Init: Version,
-			UIDMode: s.uidMode, BaselineRSS: s.baseline, Runtime: s.runtimeName(), Template: true})})
-		f, err := proto.Read(br)
-		var r proto.Resume
-		if err != nil || f.T != proto.TResume || proto.Payload(f, &r) != nil {
-			fmt.Fprintln(os.Stderr, "tsbox-init: snapshot template: expected resume")
-			return 1
-		}
-		reseed.Kernel(r.Entropy)
-	}
 	s.out.send(&proto.Frame{T: proto.THello, P: proto.Raw(proto.Hello{
 		Proto: proto.Version, Init: Version, UIDMode: s.uidMode, BaselineRSS: s.baseline, Runtime: s.runtimeName(),
 	})})
@@ -317,7 +300,7 @@ func (s *initState) spawn(sid string, st proto.Start) (*scriptProc, error) {
 	}
 	p := &scriptProc{
 		sid: sid, spec: st, cmd: cmd, init: s, started: time.Now(),
-		queue: make(chan []byte, scriptQueueLen), done: make(chan struct{}),
+		wake: make(chan struct{}, 1), done: make(chan struct{}),
 	}
 	p.lastAlive.Store(0)
 	go p.writeStdin(stdin)
@@ -419,18 +402,4 @@ func trimLine(s string) string {
 		s = s[:maxStderrLine]
 	}
 	return s
-}
-
-// warm loads the runtime once before a snapshot is taken (rtbench): its files end up in the page cache of
-// the sandbox, which the snapshot keeps. Nothing of it stays running.
-func (s *initState) warm() {
-	if s.rt != nil && len(s.rt.Calibrate) > 0 {
-		cmd := exec.Command(s.self, append([]string{"__exec", "999", "0", "--"}, s.rt.Calibrate...)...)
-		cmd.Env = append(scriptEnv(s.uidMode), s.rt.Env...)
-		if cmd.Start() == nil {
-			time.Sleep(300 * time.Millisecond)
-			_ = cmd.Process.Kill()
-			_ = cmd.Wait()
-		}
-	}
 }
