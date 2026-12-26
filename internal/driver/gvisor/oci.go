@@ -81,16 +81,11 @@ func rootlessSpec(cfg Config, spec map[string]any) map[string]any {
 // initArgs is the command line of init in the sandbox.
 func initArgs(s driver.Spec) []string {
 	args := []string{dirInit + "/tsbox", "__init", "--deno", sandboxDeno, "--uid-mode"}
-	// runsc restore requires the template's argv: snapshot boxes never get --baseline-rss (the template
-	// measures it once) and always --snapshot-template.
-	if s.BaselineRSS > 0 && !s.SnapshotTemplate && s.Snapshot == "" {
+	if s.BaselineRSS > 0 {
 		args = append(args, "--baseline-rss", strconv.FormatInt(s.BaselineRSS, 10))
 	}
 	if s.Runtime != "" {
 		args = append(args, "--runtime", s.Runtime)
-	}
-	if s.SnapshotTemplate || s.Snapshot != "" {
-		args = append(args, "--snapshot-template")
 	}
 	return args
 }

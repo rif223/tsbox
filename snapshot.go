@@ -1,7 +1,7 @@
 package tsbox
 
-// Snapshot starts (rtbench prototype, opt-in per driver: WithSnapshotStart, TSBOX_SNAPSHOT_START,
-// tsbox daemon --snapshot-start gvisor,firecracker). Per driver, image (profile hash), runtime, tsbox
+// Snapshot starts (opt-in per driver: WithSnapshotStart, TSBOX_SNAPSHOT_START,
+// tsbox daemon --snapshot-start firecracker). Per driver, image (profile hash), runtime, tsbox
 // binary and limits there is one snapshot of a prewarmed box that never ran anything (runtime loaded,
 // /artifacts empty); every start of a box with that key restores it instead of booting. If a snapshot cannot
 // be made or restored, the box starts cold. Security rules: docs/snapshots.md.
@@ -27,7 +27,8 @@ import (
 
 const maxSnapshots = 8
 
-// WithSnapshotStart enables snapshot starts for the named drivers (gvisor, firecracker).
+// WithSnapshotStart enables snapshot starts for the named drivers (firecracker; drivers without
+// snapshot support start cold).
 func WithSnapshotStart(drivers ...string) Option {
 	return func(c *config) {
 		c.snapStart = map[string]bool{}

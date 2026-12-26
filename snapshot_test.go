@@ -20,7 +20,7 @@ type fakeSnapDriver struct {
 	made int
 }
 
-func (f *fakeSnapDriver) Name() string        { return "gvisor" }
+func (f *fakeSnapDriver) Name() string        { return "firecracker" }
 func (f *fakeSnapDriver) SnapshotKey() string { return "fake" }
 func (f *fakeSnapDriver) CreateSnapshot(_ context.Context, spec driver.Spec, dir string) error {
 	f.made++
@@ -44,7 +44,7 @@ func snapEngine(t *testing.T) (*Engine, *fakeSnapDriver) {
 	}
 	e := &Engine{}
 	e.cfg.stateDir, e.cfg.init = dir, init
-	e.cfg.snapStart = map[string]bool{"gvisor": true}
+	e.cfg.snapStart = map[string]bool{"firecracker": true}
 	e.cfg.logger = discardLogger()
 	return e, &fakeSnapDriver{}
 }
