@@ -13,13 +13,15 @@ versions are the tags `v<version>` (see CONTRIBUTING.md, Releases).
   `/usr/local/lib/tsbox/runtimes` and run `sudo tsbox setup --force` (with `--deno` to keep the runtime `deno`).
 - **Deno users:** scripts that only use `@tsbox/core`, SDKs and web APIs run unchanged on `v8`. Scripts that use
   `Deno.*`, npm/jsr or remote imports need `--runtime deno`, which the daemon must allow:
-  `tsbox daemon --allow-runtime v8,quickjs,deno`. See [docs/runtimes.md](docs/runtimes.md#moving-from-deno).
-- `v8`/`quickjs` boxes are bundled with esbuild, which does not check types: add `deno check` or
-  `tsc --noEmit` to CI. The build cache is rebuilt once.
+  `tsbox daemon --allow-runtime v8,quickjs,deno`. See [docs/runtimes.md](https://github.com/rif223/tsbox/blob/main/docs/runtimes.md#moving-from-deno).
+- `v8`/`quickjs` boxes are bundled with esbuild and type-checked with TypeScript 7 against the globals of their
+  runtime: `Deno.*`, and `fetch` without an SDK, are type errors there. Images need the type checker
+  (`/opt/tsbox/typescript`, part of the runtimes): rebuild them with the runtimes of this release. The build
+  cache is rebuilt once.
 
 ### Added
 
-- **Built-in JavaScript runtimes** ([docs/runtimes.md](docs/runtimes.md)): `v8` (V8 15.8 jitless with the
+- **Built-in JavaScript runtimes** ([docs/runtimes.md](https://github.com/rif223/tsbox/blob/main/docs/runtimes.md)): `v8` (V8 15.8 jitless with the
   V8 sandbox, the default of new images) and `quickjs` (QuickJS-ng 0.18 in wasmtime 51, AOT-compiled). Sources
   and reproducible builds live in `runtimes/` (pinned tags, commits and checksums in
   `runtimes/versions.env`; `make runtimes`).
@@ -28,13 +30,20 @@ versions are the tags `v<version>` (see CONTRIBUTING.md, Releases).
   `ps` and `inspect` show them; an error caused by a feature a runtime lacks (e.g. `Intl` in quickjs) gets a hint.
 - **Bundling without Deno:** esbuild as a Go library (`tsbox __bundle` in the build sandbox): file, JSON and
   SDK imports, dynamic `import()` with fixed paths and patterns; npm, jsr, node and remote imports are refused.
-- **Triggers in the style of Workers** ([docs/triggers.md](docs/triggers.md)): `export default { fetch,
+- **Type check of `v8`/`quickjs` boxes** with tsc of TypeScript 7.1.2 (pinned with its checksum, in the build
+  sandbox), strict as `deno bundle --check` was, against declarations of exactly the globals the runtime has
+  (`runtimes/types`): a script that uses `Deno.*`, `fetch` without an SDK or `indexedDB` fails the build instead
+  of at run time.
+- **Prebuilt runtimes for CI and releases:** `.github/workflows/runtimes.yml` builds and publishes them as
+  release `runtimes-<n>`; `scripts/fetch-runtimes.sh` downloads the archive pinned in `runtimes/prebuilt.env`
+  and checks that it was built from the `runtimes/` of the checkout.
+- **Triggers in the style of Workers** ([docs/triggers.md](https://github.com/rif223/tsbox/blob/main/docs/triggers.md)): `export default { fetch,
   scheduled, queue }`, routing by host and path, scale to zero (`idleTimeout`), cron schedules without overlap,
   durable queues with retries, backoff and dead letters; per-box and per-tenant limits.
-- **WebSockets** ([docs/websockets.md](docs/websockets.md)): `WebSocketPair`, `accept()`,
+- **WebSockets** ([docs/websockets.md](https://github.com/rif223/tsbox/blob/main/docs/websockets.md)): `WebSocketPair`, `accept()`,
   `Response(null, {status: 101, webSocket})`, through the gateway as frames; limits per box, client address and
   tenant, message size, rate, idle timeout, ping/pong, origin check against cross-site WebSocket hijacking.
-- **Snapshot starts for Firecracker** (opt-in, [docs/snapshots.md](docs/snapshots.md)):
+- **Snapshot starts for Firecracker** (opt-in, [docs/snapshots.md](https://github.com/rif223/tsbox/blob/main/docs/snapshots.md)):
   `tsbox daemon --snapshot-start firecracker` restores microVMs from a snapshot of a prewarmed, empty box
   (start 1.2 s → 0.5 s, RAM per idle box 81 → 22 MiB), with fresh entropy per restore and verified, root-only
   snapshot files. Not offered for gVisor, where a restore was barely faster than a cold start.
@@ -57,8 +66,11 @@ versions are the tags `v<version>` (see CONTRIBUTING.md, Releases).
   version 2) and checked with `e2fsck` after building; `e2fsck` is now required next to `mkfs.ext4` and
   `debugfs`.
 - gVisor and Firecracker accept an image without Deno when it has a runtime list.
-- A daemon restart could fail to restore a box with "open …/artifacts/sha256/<hash>.js: no such file or
-  directory". All boxes are restored at once, and the cleanup of the artifact store after the first build
+- The artifact store and the copies of artifacts in box directories are written crash-safe (temporary file,
+  fsync, rename, fsync of the directory). A store entry left empty or partial by a power loss is no longer
+  handed out (it made the box fail its integrity check) but replaced; a damaged entry is never copied.
+- A daemon restart could fail to restore a box with `open …/artifacts/sha256/<hash>.js: no such file or
+  directory`. All boxes are restored at once, and the cleanup of the artifact store after the first build
   removed a store entry (unused for 7 days) that another box had just got from the build cache and was about
   to copy. The cleanup now waits for running builds.
 - A script with many SDK calls in flight (e.g. 400 parallel `queue.send` that the host rate-limits) could be

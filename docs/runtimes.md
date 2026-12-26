@@ -47,8 +47,16 @@ before (no network, UID 65534, sources read-only), as `tsbox __bundle`.
   time fails at run time (the runtimes load no modules).
 - Refused at build time: npm, jsr, node and remote imports, bare package names that are not SDKs, files
   outside the build context (symbolic links included).
-- **No type check:** esbuild strips types. Check types in the editor or in CI (`deno check`, `tsc --noEmit`);
-  boxes of the runtime `deno` keep `deno bundle --check`.
+- **Type check:** before bundling, tsc of TypeScript 7 (`TS_VERSION` in `runtimes/versions.env`, a static
+  binary checked by its SHA-256) checks the script in the same sandbox, with the settings of
+  `deno bundle --check`: strict, every file a module, imports as the bundle resolves them. The globals are
+  those the runtime really has: `runtimes/types/gen.py` takes TypeScript's web worker declarations and drops
+  every global missing from `runtimes/types/<runtime>-globals.txt` (`TestRuntimeGlobals` compares that list
+  with the runtime). So `Deno.*`, `fetch` without an SDK, `indexedDB` or `Worker` are type errors. A script's own
+  `tsconfig.json` is not read; `// @ts-nocheck` works as usual. The dev driver checks when its
+  `TSBOX_RUNTIME_SPEC` names `typescript` and `types`; boxes of the runtime `deno` keep `deno bundle --check`.
+  Not caught: `Intl` and `Temporal` in `quickjs` (they are part of the ES declarations); the runtime gives a
+  hint when they are missing.
 
 ## Images and building the runtimes
 
@@ -56,8 +64,22 @@ before (no network, UID 65534, sources read-only), as `tsbox __bundle`.
 tags with commits, downloads with SHA-256, `Cargo.lock`): V8 from source with the V8 sandbox and `--jitless`
 compiled in (the first build takes 1-2 hours and about 40 GB), QuickJS-ng for `wasm32-wasip1`, precompiled
 with Cranelift on the build machine (the box only gets wasmtime's runtime, no compiler). The result lands in
-`out/runtimes` with a `SHA256SUMS` file; `scripts/build-rootfs.sh` (`make rootfs`, `tsbox setup --runtimes`)
-checks it and installs the runtimes to `/opt/tsbox/rt` in the image.
+`out/runtimes` with a `SHA256SUMS` file, together with the type checker (`out/runtimes/typescript`: tsc, its
+lib files and `v8.d.ts`/`quickjs.d.ts`); `scripts/build-rootfs.sh` (`make rootfs`, `tsbox setup --runtimes`)
+checks it and installs the runtimes to `/opt/tsbox/rt` and the checker to `/opt/tsbox/typescript` in the image.
+
+The v8 build is reproducible for the same build paths (the checkout and `WORK`): the startup snapshot is made
+with fixed seeds and the build directories are remapped out of the binary, so two builds from scratch give the
+same `tsbox-js`. Built in other directories it differs: Cargo puts the path of path dependencies (the V8
+checkout, `runtimes/v8`) into the symbol hashes, which changes the link order. At run time `--rehash-snapshot` gives every isolate its own
+string hash seed: without it, every box would share the seed of V8's built-in snapshot, which is the same in
+every build of this V8 and so known to anyone (hash flooding with crafted keys).
+
+CI and releases do not build V8: `.github/workflows/runtimes.yml` builds the runtimes once per change of
+`runtimes/` and publishes them as release `runtimes-<n>`; `scripts/fetch-runtimes.sh` downloads the archive
+pinned in `runtimes/prebuilt.env` (release number and SHA-256) and refuses it unless it was built from the
+`runtimes/` of the checkout (`scripts/runtimes-inputs.sh`). After a change of `runtimes/`: raise
+`RUNTIMES_RELEASE`, run the workflow with "publish" and put the reported SHA-256 into `runtimes/prebuilt.env`.
 
 The image lists its runtimes in `/etc/tsbox/runtime.json`:
 
@@ -101,7 +123,7 @@ runtime that has it (e.g. tsbox run --runtime v8; tsbox doctor lists the runtime
   `v8` and `quickjs`; add `DENO=…` / `--deno` to keep `deno` available.
 - Scripts that only use `@tsbox/core`, SDKs and web APIs run unchanged on `v8`. Scripts that use `Deno.*`,
   npm/jsr imports or remote imports need `--runtime deno` (and `--allow-runtime …,deno` on the daemon).
-- Type errors no longer stop the build of `v8`/`quickjs` boxes: add a type check to CI.
+- `v8`/`quickjs` boxes are type-checked against their runtime's globals: `Deno.*` is a type error there.
 - Artifacts differ (esbuild instead of deno bundle), so the build cache is rebuilt once.
 
 ## Security
