@@ -217,6 +217,19 @@ func (e *Engine) Runtimes() []RuntimeInfo {
 	return out
 }
 
+// runtimeOf is the runtime the scripts of a box run with: its own, else the image's default, "deno" for an image
+// without runtime list.
+func (e *Engine) runtimeOf(drv driver.Driver, spec BoxSpec) string {
+	if spec.Runtime != "" {
+		return spec.Runtime
+	}
+	f, err := e.imageRuntimes(drv, spec.Profile)
+	if err != nil || f == nil {
+		return "deno"
+	}
+	return f.Default
+}
+
 // runtimeKey extends the RSS baseline key: the baseline is a property of the runtime binary.
 func runtimeKey(rt string) string {
 	if rt == "" {

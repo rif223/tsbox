@@ -51,7 +51,11 @@ func (d *Driver) RunBuild(ctx context.Context, inv build.Invocation) ([]byte, []
 	// transfer midway ("sending the files: broken pipe").
 	var size int64
 	var files int
-	for _, dir := range append([]string{d.BuildCacheDir()}, mountHosts(inv.Mounts)...) {
+	trees := mountHosts(inv.Mounts)
+	if inv.Tool != "tsbox" { // deno bundle needs esbuild from DENO_DIR; tsbox __bundle needs nothing
+		trees = append(trees, d.BuildCacheDir())
+	}
+	for _, dir := range trees {
 		b, n, err := fcproto.TreeSize(dir)
 		if err != nil {
 			return nil, nil, err
@@ -73,11 +77,13 @@ func (d *Driver) RunBuild(ctx context.Context, inv build.Invocation) ([]byte, []
 	v, err := d.launch(ctx, vmSpec{
 		id: "build-" + hex.EncodeToString(r[:]), memory: buildMemory, vcpus: vcpus(1), cpu: 1, rootfs: img,
 		header: fcproto.Header{Mode: fcproto.ModeBuild, Hostname: "build", MemoryBytes: buildMemory - guestOverhead,
-			PIDs: buildPIDs, Args: inv.Args,
+			PIDs: buildPIDs, Args: inv.Args, Tool: inv.Tool,
 			Env: []string{"NO_COLOR=1", "DENO_DIR=/denodir", "HOME=/tmp", "DENO_NO_UPDATE_CHECK=1"}},
 		files: func(tw *tar.Writer) error {
-			if err := fcproto.AddTree(tw, d.BuildCacheDir(), "/denodir"); err != nil {
-				return err
+			if inv.Tool != "tsbox" {
+				if err := fcproto.AddTree(tw, d.BuildCacheDir(), "/denodir"); err != nil {
+					return err
+				}
 			}
 			for _, m := range inv.Mounts {
 				if _, _, err := fcproto.CleanTarget(m.Box, fcproto.BuildRoots); err != nil {

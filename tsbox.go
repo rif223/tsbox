@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rif223/tsbox/internal/build"
 	"github.com/rif223/tsbox/internal/fcguest"
 	"github.com/rif223/tsbox/internal/initbox"
 )
@@ -82,6 +83,8 @@ func Init() {
 		os.Exit(fcguest.InitMain(os.Args[2:]))
 	case "__fcexec":
 		os.Exit(fcguest.ExecMain(os.Args[2:]))
+	case "__bundle":
+		os.Exit(build.BundleMain(os.Args[2:]))
 	}
 }
 

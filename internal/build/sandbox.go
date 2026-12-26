@@ -71,10 +71,15 @@ func bundleSandbox(ctx context.Context, o Options, src, coreDir string) (Artifac
 	if err := os.WriteFile(filepath.Join(work, "entry.ts"), []byte(entrySrc), 0o644); err != nil {
 		return Artifact{}, err
 	}
-	out, diag, err := o.Runner(ctx, Invocation{Mounts: mounts, Args: []string{
+	inv := Invocation{Mounts: mounts, Args: []string{
 		"bundle", "--quiet", "--no-config", "--import-map", boxWork + "/import_map.json", "--no-lock", "--no-remote",
 		"--no-npm", "--check", "--platform", "deno", "--sourcemap=inline", boxWork + "/entry.ts",
-	}})
+	}}
+	if o.Esbuild {
+		inv.Tool, inv.Args = "tsbox", []string{"__bundle", "--import-map", boxWork + "/import_map.json",
+			"--root", boxWork, "--root", boxCore, "--root", boxSrc, "--root", boxSDK, boxWork + "/entry.ts"}
+	}
+	out, diag, err := o.Runner(ctx, inv)
 	if err != nil {
 		text := ansi.ReplaceAllString(string(diag), "")
 		if strings.TrimSpace(text) == "" {

@@ -335,7 +335,7 @@ func buildParallel() int { return max(1, min(4, runtime.GOMAXPROCS(0))) }
 
 // buildScript builds one script and copies the artifact into adir. It writes only s.artifact.
 func (b *Box) buildScript(ctx context.Context, s *script, adir string) error {
-	a, err := b.e.bundle(ctx, b.driver, b.e.entryPath(s.spec), b.imports)
+	a, err := b.e.bundle(ctx, b.driver, b.e.entryPath(s.spec), b.imports, b.e.runtimeOf(b.driver, b.spec))
 	if err != nil {
 		return err
 	}

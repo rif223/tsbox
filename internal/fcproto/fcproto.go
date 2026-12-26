@@ -78,7 +78,9 @@ type Header struct {
 	// (UnixNano); a restored guest otherwise continues with the RNG state and the clock of the snapshot.
 	Entropy []byte `json:"entropy,omitempty"`
 	Time    int64  `json:"time,omitempty"`
-	// Build mode: Deno arguments and environment; the process runs as UID/GID 65534 in /tmp.
+	// Build mode: Deno arguments and environment; the process runs as UID/GID 65534 in /tmp. Tool "tsbox": the
+	// arguments are for the guest's tsbox binary (tsbox __bundle, esbuild) instead of Deno.
+	Tool string   `json:"tool,omitempty"`
 	Args []string `json:"args,omitempty"`
 	Env  []string `json:"env,omitempty"`
 }

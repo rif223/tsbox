@@ -47,6 +47,8 @@ type Options struct {
 	// no cache.
 	Toolchain string
 	NoCache   bool // bypass the build cache
+	// Esbuild bundles with esbuild (esbuild.go) instead of deno bundle: no Deno needed, no type check.
+	Esbuild bool
 	// Slots limits concurrent builds: a real build (not a cache hit) holds one element while it runs.
 	// nil = no limit.
 	Slots chan struct{}
@@ -55,8 +57,10 @@ type Options struct {
 // Mount is a host directory mounted read-only into the build sandbox.
 type Mount struct{ Host, Box string }
 
-// Invocation is a deno call in the build sandbox (paths as seen by the sandbox).
+// Invocation is a deno call in the build sandbox (paths as seen by the sandbox), or with Tool "tsbox" a call
+// of the tsbox binary itself (tsbox __bundle, esbuild).
 type Invocation struct {
+	Tool   string // "" = deno, "tsbox"
 	Args   []string
 	Mounts []Mount
 }
@@ -125,6 +129,24 @@ func Bundle(ctx context.Context, o Options, src string) (Artifact, error) {
 	}
 	// Host: record files outside the hashed directories (including pure type imports) before the build.
 	var extra []input
+	if o.Runner == nil && o.Esbuild {
+		a, inputs, err := esbuildBuild(ctx, o, src)
+		if err != nil {
+			return a, err
+		}
+		for _, p := range inputs {
+			if within(p, roots) || strings.HasPrefix(p, filepath.Join(o.StoreDir, "work")) {
+				continue
+			}
+			sum, err := fsutil.FileSHA256(p)
+			if err != nil {
+				return a, nil // not cached
+			}
+			extra = append(extra, input{sum: sum, path: p})
+		}
+		_ = cachePut(o.StoreDir, key, a.SHA256, extra)
+		return a, nil
+	}
 	if o.Runner == nil {
 		coreDir := filepath.Join(o.StoreDir, "work", coreHash(), "core")
 		if err := writeCore(coreDir); err != nil {
@@ -141,6 +163,33 @@ func Bundle(ctx context.Context, o Options, src string) (Artifact, error) {
 	}
 	_ = cachePut(o.StoreDir, key, a.SHA256, extra)
 	return a, nil
+}
+
+// esbuildBuild is bundle for esbuild on the host, with the files read (build cache).
+func esbuildBuild(ctx context.Context, o Options, src string) (Artifact, []string, error) {
+	release, err := slot(ctx, o)
+	if err != nil {
+		return Artifact{}, nil, err
+	}
+	defer release()
+	work := filepath.Join(o.StoreDir, "work", coreHash())
+	coreDir := filepath.Join(work, "core")
+	if err := writeCore(coreDir); err != nil {
+		return Artifact{}, nil, err
+	}
+	return esbuildHost(o, src, work, coreDir)
+}
+
+func slot(ctx context.Context, o Options) (func(), error) {
+	if o.Slots == nil {
+		return func() {}, nil
+	}
+	select {
+	case o.Slots <- struct{}{}:
+		return func() { <-o.Slots }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }
 
 func bundle(ctx context.Context, o Options, src string) (Artifact, error) {
@@ -161,6 +210,10 @@ func bundle(ctx context.Context, o Options, src string) (Artifact, error) {
 	}
 	if o.Runner != nil {
 		return bundleSandbox(ctx, o, src, coreDir)
+	}
+	if o.Esbuild {
+		a, _, err := esbuildHost(o, src, work, coreDir)
+		return a, err
 	}
 	tmp, err := os.MkdirTemp(work, "b-")
 	if err != nil {

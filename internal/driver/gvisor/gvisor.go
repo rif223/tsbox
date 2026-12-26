@@ -53,7 +53,11 @@ type Config struct {
 type Driver struct {
 	cfg  Config
 	note string // why the platform was chosen, if not the default
+	init string // tsbox binary for builds with esbuild (SetInit)
 }
+
+// SetInit sets the tsbox binary the build sandbox runs for esbuild builds (the engine's init binary).
+func (d *Driver) SetInit(p string) { d.init = p }
 
 func New(cfg Config) (*Driver, error) {
 	if cfg.Runsc == "" {

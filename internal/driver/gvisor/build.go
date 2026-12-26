@@ -51,15 +51,31 @@ func (d *Driver) RunBuild(ctx context.Context, inv build.Invocation) ([]byte, []
 	}
 	defer os.RemoveAll(bundle)
 
+	args := append([]string{sandboxDeno}, inv.Args...)
+	env := []string{"NO_COLOR=1", "DENO_DIR=/denodir", "HOME=/tmp", "DENO_NO_UPDATE_CHECK=1"}
 	mounts := []map[string]any{
 		{"destination": "/proc", "type": "proc", "source": "proc"},
 		{"destination": "/dev", "type": "tmpfs", "source": "tmpfs", "options": []string{"nosuid", "noexec", "mode=755", "size=1m"}},
 		{"destination": "/tmp", "type": "tmpfs", "source": "tmpfs", "options": []string{"nosuid", "nodev", "noexec", "mode=1777", "size=64m"}},
-		{"destination": "/denodir", "type": "bind", "source": d.BuildCacheDir(), "options": []string{"rbind", "ro", "nosuid", "nodev"}},
+	}
+	if inv.Tool == "tsbox" { // esbuild: the tsbox binary itself, read-only like in boxes; no Deno, no DENO_DIR
+		if d.init == "" {
+			return nil, nil, fmt.Errorf("gvisor build: no tsbox binary for esbuild builds")
+		}
+		initDir, err := d.installInit(d.init)
+		if err != nil {
+			return nil, nil, err
+		}
+		mounts = append(mounts, map[string]any{"destination": dirInit, "type": "bind", "source": initDir, "options": []string{"rbind", "ro", "nosuid", "nodev"}})
+		args, env = append([]string{dirInit + "/tsbox"}, inv.Args...), []string{"HOME=/tmp"}
+	} else {
+		mounts = append(mounts, map[string]any{"destination": "/denodir", "type": "bind", "source": d.BuildCacheDir(), "options": []string{"rbind", "ro", "nosuid", "nodev"}})
+	}
+	mounts = append(mounts, []map[string]any{
 		// The SDK directories (/sdk/0, /sdk/1, …) are mounted below a tmpfs: runsc creates missing mount points
 		// in the host rootfs, which rootless runsc may not and which no runsc should.
 		{"destination": "/sdk", "type": "tmpfs", "source": "tmpfs", "options": []string{"nosuid", "nodev", "noexec", "mode=755", "size=64k"}},
-	}
+	}...)
 	for _, m := range inv.Mounts {
 		mounts = append(mounts, map[string]any{"destination": m.Box, "type": "bind", "source": m.Host,
 			"options": []string{"rbind", "ro", "nosuid", "nodev", "noexec"}})
@@ -69,8 +85,8 @@ func (d *Driver) RunBuild(ctx context.Context, inv build.Invocation) ([]byte, []
 		"process": map[string]any{
 			"terminal": false,
 			"user":     map[string]any{"uid": 65534, "gid": 65534},
-			"args":     append([]string{sandboxDeno}, inv.Args...),
-			"env":      []string{"NO_COLOR=1", "DENO_DIR=/denodir", "HOME=/tmp", "DENO_NO_UPDATE_CHECK=1"},
+			"args":     args,
+			"env":      env,
 			"cwd":      "/tmp",
 			"capabilities": map[string]any{
 				"bounding": []string{}, "effective": []string{}, "permitted": []string{}, "inheritable": []string{}, "ambient": []string{},

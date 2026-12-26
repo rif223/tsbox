@@ -356,7 +356,11 @@ func serveStats(c *os.File) {
 
 // runBuild runs deno as UID 65534 without capabilities and sends the result back.
 func runBuild(h fcproto.Header, setup *os.File, cg *os.File) error {
-	cmd := exec.Command(self, append([]string{"__fcexec", "--uid", strconv.Itoa(nobody), "--caps", "none", "--", deno}, h.Args...)...)
+	tool := deno
+	if h.Tool == "tsbox" {
+		tool = self
+	}
+	cmd := exec.Command(self, append([]string{"__fcexec", "--uid", strconv.Itoa(nobody), "--caps", "none", "--", tool}, h.Args...)...)
 	cmd.Env = append([]string{envPath}, h.Env...)
 	cmd.Dir = "/tmp"
 	var stdout, stderr bytes.Buffer

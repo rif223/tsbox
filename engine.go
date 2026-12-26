@@ -351,8 +351,13 @@ func New(ctx context.Context, opts ...Option) (*Engine, error) {
 
 func selectDriver(cfg config) (driver.Driver, error) {
 	gv := func() (driver.Driver, error) {
-		return gvisor.New(gvisor.Config{Runsc: cfg.runsc, RootFS: cfg.rootfs, StateDir: filepath.Join(cfg.stateDir, "gvisor"),
+		d, err := gvisor.New(gvisor.Config{Runsc: cfg.runsc, RootFS: cfg.rootfs, StateDir: filepath.Join(cfg.stateDir, "gvisor"),
 			Platform: cfg.platform})
+		if err != nil {
+			return nil, err
+		}
+		d.SetInit(cfg.init)
+		return d, nil
 	}
 	switch cfg.driver {
 	case "gvisor":
@@ -692,9 +697,24 @@ func (e *Engine) Check(ctx context.Context, spec BoxSpec) (map[string]string, er
 
 // bundle builds a script with the driver of its box (gvisor/firecracker: in a build sandbox without network,
 // otherwise on the host).
-func (e *Engine) bundle(ctx context.Context, drv driver.Driver, entry string, imports map[string]string) (build.Artifact, error) {
+//
+// Boxes of the runtime deno are bundled with deno bundle (type check included), all others with esbuild
+// (internal/build/esbuild.go): it needs no Deno and keeps Deno out of the platform when it is not allowed.
+func (e *Engine) bundle(ctx context.Context, drv driver.Driver, entry string, imports map[string]string, rt string) (build.Artifact, error) {
 	o := build.Options{Deno: e.cfg.deno, StoreDir: filepath.Join(e.cfg.stateDir, "artifacts"), Imports: imports,
-		NoCache: e.cfg.noBuildCache, Slots: e.buildSlots[drv.Isolated()]}
+		NoCache: e.cfg.noBuildCache, Slots: e.buildSlots[drv.Isolated()], Esbuild: rt != "deno"}
+	if o.Esbuild {
+		if sd, ok := drv.(sandboxBuilder); ok {
+			o.Runner = sd.RunBuild
+		}
+		o.Toolchain = "esbuild " + build.EsbuildVersion
+		a, err := build.Bundle(ctx, o, entry)
+		e.pruneStore(o.StoreDir)
+		return a, unreadableHint(err)
+	}
+	if e.cfg.deno == "" {
+		return build.Artifact{}, fmt.Errorf("the runtime deno needs Deno on the host: %w", e.cfg.denoErr)
+	}
 	deno := e.cfg.deno
 	// Under gVisor the build runs in its own sandbox without network; dev builds on the host with
 	// --no-remote --no-npm.
