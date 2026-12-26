@@ -72,9 +72,13 @@ type Box struct {
 	imports       map[string]string // import map of the SDK modules for the build
 	droppedEvents uint64
 	checkOnly     bool // build only (Engine.Check), do not create a box directory
-	profileHash   string
-	fromSnapshot  bool               // the last start restored a snapshot (rtbench)
-	startCancel   context.CancelFunc // ends a running Start (Stop while the box is starting)
+	// built is closed when Create has built the scripts (nil: nothing to wait for). Create publishes the box
+	// before the build, and triggers find boxes by name, so Start must not run with artifacts not yet built.
+	built        chan struct{}
+	buildErr     error // set before built is closed
+	profileHash  string
+	fromSnapshot bool               // the last start restored a snapshot
+	startCancel  context.CancelFunc // ends a running Start (Stop while the box is starting)
 
 	subMu sync.Mutex
 	subs  map[*logSub]struct{} // readers with Follow
@@ -359,6 +363,16 @@ func (b *Box) buildScript(ctx context.Context, s *script, adir string) error {
 
 // Start starts the box and all scripts. Returns as soon as init has reported in.
 func (b *Box) Start(ctx context.Context) error {
+	if b.built != nil {
+		select {
+		case <-b.built:
+			if b.buildErr != nil {
+				return fmt.Errorf("box %q: build failed: %w", b.spec.Name, b.buildErr)
+			}
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
 	b.e.quotaMu.Lock()
 	if err := b.e.checkQuota(b.spec, true); err != nil {
 		b.e.quotaMu.Unlock()

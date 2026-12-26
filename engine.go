@@ -524,9 +524,13 @@ func (e *Engine) Create(ctx context.Context, spec BoxSpec) (*Box, error) {
 	}
 	b := newBox(e, spec, drv)
 	b.sdks, b.imports = active, imports
+	b.built = make(chan struct{})
 	e.boxes[spec.Name] = b
 	e.mu.Unlock()
-	if err := b.build(ctx); err != nil {
+	err = b.build(ctx)
+	b.buildErr = err
+	close(b.built)
+	if err != nil {
 		e.forget(spec.Name, b)
 		return nil, err
 	}

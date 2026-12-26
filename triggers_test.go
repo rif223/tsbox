@@ -1,6 +1,7 @@
 package tsbox
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http/httptest"
@@ -231,5 +232,29 @@ func TestQueueStore(t *testing.T) {
 	e2.queues.mu.Unlock()
 	if got != 1 {
 		t.Errorf("after restart: %d messages in dlq", got)
+	}
+}
+
+// Create publishes a box before its build ends; a trigger that starts it then must wait for the build (it
+// would otherwise start scripts without artifacts: exit reason "integrity").
+func TestStartWaitsForBuild(t *testing.T) {
+	e := trigEngine(t)
+	b := newBox(e, BoxSpec{Name: "b"}, nil)
+	b.built = make(chan struct{})
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	if err := b.Start(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Start during the build: %v", err)
+	}
+	b.mu.Lock()
+	st := b.state
+	b.mu.Unlock()
+	if st == BoxStarting || st == BoxRunning {
+		t.Fatalf("box %s while building", st)
+	}
+	b.buildErr = errors.New("boom")
+	close(b.built)
+	if err := b.Start(context.Background()); err == nil || !strings.Contains(err.Error(), "build failed: boom") {
+		t.Fatalf("Start after a failed build: %v", err)
 	}
 }
