@@ -22,7 +22,9 @@ if [ "$DRIVERS" = "dev gvisor" ]; then
   echo "== unit tests"
   go test -count=1 ./internal/... ./manifest/... ./client/... ./sdk/...
 fi
+# The E2E suite is written against Deno (Deno.* in its scripts); the image's default runtime is v8, so it runs
+# with TSBOX_TEST_RUNTIME=deno unless set (the CI runs the tests of v8 and quickjs separately).
 for d in $DRIVERS; do
   echo "== E2E $d"
-  TSBOX_TEST_DRIVER=$d go test -count=1 -timeout 40m . ./cmd/tsbox "$@"
+  TSBOX_TEST_DRIVER=$d TSBOX_TEST_RUNTIME="${TSBOX_TEST_RUNTIME:-deno}" go test -count=1 -timeout 40m . ./cmd/tsbox "$@"
 done

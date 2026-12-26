@@ -32,14 +32,19 @@ for t in $TARGETS; do
   fi
   rm -rf "$dir"
 done
-# The built-in runtimes (Linux amd64), if built (make runtimes): installed by tsbox setup --runtimes.
+# The built-in runtimes (Linux amd64): make runtimes, or scripts/fetch-runtimes.sh (the release pinned in
+# runtimes/prebuilt.env). Installed by tsbox setup --runtimes. A release without them is incomplete (the default
+# runtime is v8): NO_RUNTIMES=1 builds one anyway.
 if [ -f out/runtimes/SHA256SUMS ]; then
+  (cd out/runtimes && sha256sum -c --quiet SHA256SUMS) || { echo "out/runtimes: checksum mismatch" >&2; exit 1; }
   name="tsbox-runtimes_${VERSION}_linux_amd64"
   mkdir -p "dist/$name" && cp -a out/runtimes/. "dist/$name/"
   tar -C dist -czf "dist/$name.tar.gz" "$name"
   rm -r "dist/$name"
+elif [ "${NO_RUNTIMES:-}" = 1 ]; then
+  echo "note: out/runtimes missing: no runtime archive (NO_RUNTIMES=1)" >&2
 else
-  echo "note: out/runtimes missing (make runtimes): no runtime archive" >&2
+  echo "out/runtimes missing: make runtimes or scripts/fetch-runtimes.sh (NO_RUNTIMES=1 to build without)" >&2; exit 1
 fi
 (cd dist && sha256sum ./*.tar.gz ./*.zip | sed 's| \./| |' > SHA256SUMS)
 cat dist/SHA256SUMS
