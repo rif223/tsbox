@@ -14,6 +14,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/rif223/tsbox/internal/reseed"
 	"io"
 	"os"
 	"os/exec"
@@ -93,6 +94,7 @@ func Main(args []string) int {
 	rtSpec := fs.String("runtime-spec", "/etc/tsbox/runtime.json", "runtime other than Deno (rtbench), used if the file exists")
 	rtName := fs.String("runtime", "", "name of the runtime in the --runtime-spec list (default: the list's default)")
 	baseline := fs.Int64("baseline-rss", 0, "VmRSS of an empty Deno measured by an earlier start (0 = measure now)")
+	template := fs.Bool("snapshot-template", false, "rtbench: start as the template of a snapshot: warm the runtime, say hello, wait for resume")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -113,12 +115,27 @@ func Main(args []string) int {
 			s.baseline = s.calibrate()
 		}
 	}
+	br := bufio.NewReaderSize(os.Stdin, 64<<10)
+	if *template {
+		// The snapshot is taken while init waits here: no script ran, no artifact is there (/artifacts is
+		// empty), so a restored box carries nothing of another box. The runtime was loaded once (page cache).
+		s.warm()
+		s.out.send(&proto.Frame{T: proto.THello, P: proto.Raw(proto.Hello{Proto: proto.Version, Init: Version,
+			UIDMode: s.uidMode, BaselineRSS: s.baseline, Runtime: s.runtimeName(), Template: true})})
+		f, err := proto.Read(br)
+		var r proto.Resume
+		if err != nil || f.T != proto.TResume || proto.Payload(f, &r) != nil {
+			fmt.Fprintln(os.Stderr, "tsbox-init: snapshot template: expected resume")
+			return 1
+		}
+		reseed.Kernel(r.Entropy)
+	}
 	s.out.send(&proto.Frame{T: proto.THello, P: proto.Raw(proto.Hello{
 		Proto: proto.Version, Init: Version, UIDMode: s.uidMode, BaselineRSS: s.baseline, Runtime: s.runtimeName(),
 	})})
 	stopStats := make(chan struct{})
 	go s.pstatsLoop(stopStats)
-	err = s.readHost(os.Stdin)
+	err = s.readHost(br)
 	close(stopStats)
 	if err != nil && !errors.Is(err, io.EOF) {
 		fmt.Fprintln(os.Stderr, "tsbox-init: protocol error from the host:", err)
@@ -149,8 +166,7 @@ func (h *hostWriter) send(f *proto.Frame) {
 	}
 }
 
-func (s *initState) readHost(r io.Reader) error {
-	br := bufio.NewReaderSize(r, 64<<10)
+func (s *initState) readHost(br *bufio.Reader) error {
 	for {
 		f, err := proto.Read(br)
 		if err != nil {
@@ -403,4 +419,18 @@ func trimLine(s string) string {
 		s = s[:maxStderrLine]
 	}
 	return s
+}
+
+// warm loads the runtime once before a snapshot is taken (rtbench): its files end up in the page cache of
+// the sandbox, which the snapshot keeps. Nothing of it stays running.
+func (s *initState) warm() {
+	if s.rt != nil && len(s.rt.Calibrate) > 0 {
+		cmd := exec.Command(s.self, append([]string{"__exec", "999", "0", "--"}, s.rt.Calibrate...)...)
+		cmd.Env = append(scriptEnv(s.uidMode), s.rt.Env...)
+		if cmd.Start() == nil {
+			time.Sleep(300 * time.Millisecond)
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+		}
+	}
 }

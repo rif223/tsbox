@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path"
@@ -193,6 +194,7 @@ func (d *Driver) globalFlags() []string {
 
 type box struct {
 	*driver.Process
+	stdout  io.Reader // after a restore: the hello read by resume, then the pipe
 	d       *Driver
 	id      string
 	cgDir   string
@@ -252,6 +254,11 @@ func (d *Driver) Start(ctx context.Context, spec driver.Spec) (driver.Box, error
 	}
 	// "run" without -detach: runsc lives as long as the box, stdin/stdout are the channel to init.
 	args := append(d.globalFlags(), "run", "--bundle", bundle, spec.ID)
+	if spec.Snapshot != "" {
+		// rtbench: restore a prewarmed template instead of booting. The new bundle's mounts (this box's
+		// artifacts), cgroup and limits apply; stdin/stdout are the new pipes.
+		args = append(d.globalFlags(), "restore", "--image-path", spec.Snapshot, "--bundle", bundle, spec.ID)
+	}
 	cmd := exec.Command(d.cfg.Runsc, args...)
 	if spec.OOMScoreAdj != 0 {
 		// Via "tsbox __oomexec" all processes of the box (sentry, gofer, systrap stubs) inherit the value from
@@ -272,6 +279,16 @@ func (d *Driver) Start(ctx context.Context, spec driver.Spec) (driver.Box, error
 	}
 	bx.Process = p
 	go p.Wait(nil)
+	if spec.Snapshot != "" {
+		// The restored init must answer resume with its hello; it is read here (and handed on), so a failed
+		// restore is a failed Start and the engine falls back to a cold start.
+		if err := bx.resume(ctx); err != nil {
+			_ = bx.Kill()
+			<-bx.Done()
+			_ = bx.Close()
+			return nil, fmt.Errorf("gvisor: restore: %w", err)
+		}
+	}
 	return bx, nil
 }
 

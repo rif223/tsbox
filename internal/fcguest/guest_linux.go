@@ -36,6 +36,7 @@ import (
 	"github.com/rif223/tsbox/internal/driver/cgroup"
 	"github.com/rif223/tsbox/internal/fcproto"
 	"github.com/rif223/tsbox/internal/fsutil"
+	"github.com/rif223/tsbox/internal/reseed"
 	"github.com/rif223/tsbox/internal/rtspec"
 )
 
@@ -71,10 +72,22 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	defer setup.Close()
 	var h fcproto.Header
 	if err := fcproto.ReadJSON(setup, fcproto.MaxHeader, &h); err != nil {
 		return fmt.Errorf("header: %w", err)
+	}
+	if h.Mode == fcproto.ModeTemplate {
+		if setup, h, err = template(setup, h); err != nil {
+			return err
+		}
+	}
+	defer setup.Close()
+	if len(h.Entropy) > 0 {
+		reseed.Kernel(h.Entropy) // before anything a box runs: scripts get fresh randomness and ASLR
+	}
+	if h.Time > 0 {
+		tv := unix.NsecToTimeval(h.Time)
+		_ = unix.Settimeofday(&tv)
 	}
 	if h.Hostname != "" {
 		_ = unix.Sethostname([]byte(h.Hostname))
@@ -482,4 +495,56 @@ func ExecMain(args []string) int {
 func usageExec() int {
 	fmt.Fprintln(os.Stderr, "usage: tsbox __fcexec [--uid N] [--caps setuid,setgid,kill|none] -- cmd...")
 	return 2
+}
+
+// template (rtbench snapshots): load the runtime into the page cache, report ready and wait. The host
+// snapshots the VM while this waits; in a restored VM vsock was reset, the read ends and the guest dials the
+// host of the new box for the real header. Nothing of a box has been here yet: /artifacts is empty.
+func template(setup *os.File, h fcproto.Header) (*os.File, fcproto.Header, error) {
+	if err := receive(setup, fcproto.BoxRoots); err != nil { // the (empty) tar stream
+		return nil, h, fmt.Errorf("template files: %w", err)
+	}
+	warm(h.Runtime)
+	if _, err := setup.Write([]byte(fcproto.TemplateReady)); err != nil {
+		return nil, h, err
+	}
+	_, _ = io.Copy(io.Discard, setup) // until the vsock reset of the restore
+	setup.Close()
+	for {
+		c, err := dial(fcproto.PortSetup)
+		if err != nil {
+			time.Sleep(10 * time.Millisecond)
+			continue
+		}
+		var nh fcproto.Header
+		if err := fcproto.ReadJSON(c, fcproto.MaxHeader, &nh); err != nil {
+			c.Close()
+			return nil, h, fmt.Errorf("header after restore: %w", err)
+		}
+		if nh.Mode != fcproto.ModeBox || nh.Runtime != h.Runtime || len(nh.Entropy) < 32 {
+			c.Close()
+			return nil, h, errors.New("after restore: expected a box header with the same runtime and entropy")
+		}
+		return c, nh, nil
+	}
+}
+
+// warm reads the runtime's files and tsbox itself once, so that they are in the snapshot's page cache.
+func warm(rt string) {
+	paths := []string{self}
+	if f, err := rtspec.Load("/etc/tsbox/runtime.json"); err == nil && f != nil {
+		if r, err := f.Select(rt); err == nil && len(r.Argv) > 0 {
+			if ents, err := os.ReadDir(filepath.Dir(r.Argv[0])); err == nil {
+				for _, e := range ents {
+					paths = append(paths, filepath.Join(filepath.Dir(r.Argv[0]), e.Name()))
+				}
+			}
+		}
+	}
+	for _, p := range paths {
+		if f, err := os.Open(p); err == nil {
+			_, _ = io.Copy(io.Discard, f)
+			f.Close()
+		}
+	}
 }

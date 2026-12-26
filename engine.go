@@ -73,9 +73,10 @@ type config struct {
 	logMax           int64
 	kvStore          kvstore.Store
 	quotaLabel       string
-	httpRules        httpRules      // triggers.go
-	wsPerIP          int            // ws.go
-	wsPerTenant      map[string]int // ws.go
+	httpRules        httpRules       // triggers.go
+	wsPerIP          int             // ws.go
+	wsPerTenant      map[string]int  // ws.go
+	snapStart        map[string]bool // snapshot.go
 	quotaFn          func(tenant string) Quota
 }
 
@@ -180,6 +181,7 @@ type Engine struct {
 	serve   serveState   // @tsbox/serve: open requests and limits
 	gateway gatewayState // the gateway: counters
 	ws      wsState      // open WebSockets (ws.go)
+	snap    snapState    // snapshot starts (snapshot.go)
 	queues  queueStore   // queue.go
 	trigMu  sync.Mutex
 	trigOff chan struct{}
@@ -216,6 +218,9 @@ func New(ctx context.Context, opts ...Option) (*Engine, error) {
 	}
 	if os.Getenv("TSBOX_REQUIRE_ISOLATION") == "1" {
 		cfg.requireIsolation = true
+	}
+	if v := os.Getenv("TSBOX_SNAPSHOT_START"); v != "" && cfg.snapStart == nil {
+		WithSnapshotStart(strings.Split(v, ",")...)(&cfg)
 	}
 	if err := validateRuntimeConfig(cfg.rt); err != nil {
 		return nil, err

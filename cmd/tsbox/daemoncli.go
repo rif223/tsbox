@@ -60,6 +60,7 @@ func daemonCmd(args []string) int {
 	httpMaxConns := fs.Int("http-max-conns", 1024, "open connections of the gateway at most")
 	httpMaxConnsIP := fs.Int("http-max-conns-per-ip", 64, "open connections of the gateway per client address at most")
 	httpHeaderTimeout := fs.Duration("http-header-timeout", 5*time.Second, "time a client has for the request headers (Slowloris)")
+	snapStart := fs.String("snapshot-start", os.Getenv("TSBOX_SNAPSHOT_START"), "rtbench: start boxes of these drivers from a snapshot of a prewarmed, empty box, e.g. gvisor,firecracker (docs/snapshots.md; default: TSBOX_SNAPSHOT_START, off)")
 	wsPerIP := fs.Int("ws-max-conns-per-ip", 32, "open WebSockets per client address at most (0 = no limit)")
 	var wsTenant multi
 	fs.Var(&wsTenant, "ws-tenant-conns", "open WebSockets of a tenant at most (its plan): tenant=N, * = default, e.g. *=200 (repeatable)")
@@ -143,6 +144,15 @@ func daemonCmd(args []string) int {
 		*gateway = *httpListen
 	}
 	cfg.GatewayMaxConns, cfg.GatewayMaxConnsPerIP, cfg.GatewayHeaderTimeout, cfg.GatewayMaxHeader = *httpMaxConns, *httpMaxConnsIP, *httpHeaderTimeout, *httpMaxHeader
+	if *snapStart != "" {
+		for _, d := range strings.Split(*snapStart, ",") {
+			if d != "gvisor" && d != "firecracker" {
+				fmt.Fprintf(os.Stderr, "tsbox daemon: --snapshot-start %q: gvisor and/or firecracker\n", d)
+				return 2
+			}
+		}
+		cfg.Engine = append(cfg.Engine, tsbox.WithSnapshotStart(strings.Split(*snapStart, ",")...))
+	}
 	if opts, err := wsOptions(*wsPerIP, *tenantLabel, wsTenant); err != nil {
 		fmt.Fprintln(os.Stderr, "tsbox daemon:", err)
 		return 2

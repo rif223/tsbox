@@ -79,6 +79,21 @@ type Spec struct {
 	BaselineRSS int64
 	// Runtime names the JavaScript runtime of the image's runtime list (tsbox-init --runtime; "" = its default).
 	Runtime string
+	// Snapshot (rtbench): start the box by restoring this snapshot directory (Snapshotter.CreateSnapshot)
+	// instead of booting it. "" = cold start.
+	Snapshot string
+	// SnapshotTemplate (rtbench, driver-internal): start init as the template of a snapshot.
+	SnapshotTemplate bool
+}
+
+// Snapshotter is an optional interface of drivers (rtbench): fast starts from a snapshot of a prewarmed box
+// that has not run anything yet (runtime loaded, no script, no artifact). CreateSnapshot boots such a box
+// with spec (ArtifactsDir empty) and writes its snapshot into dir; the box ends. Start with Spec.Snapshot then
+// gives a fresh box; the driver re-seeds what the snapshot would otherwise share (see docs/snapshots.md).
+type Snapshotter interface {
+	CreateSnapshot(ctx context.Context, spec Spec, dir string) error
+	// SnapshotKey names what a snapshot depends on besides the spec (platform, kernel, VMM version …).
+	SnapshotKey() string
 }
 
 func (s Spec) Validate() error {

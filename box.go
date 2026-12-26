@@ -73,6 +73,7 @@ type Box struct {
 	droppedEvents uint64
 	checkOnly     bool // build only (Engine.Check), do not create a box directory
 	profileHash   string
+	fromSnapshot  bool               // the last start restored a snapshot (rtbench)
 	startCancel   context.CancelFunc // ends a running Start (Stop while the box is starting)
 
 	subMu sync.Mutex
@@ -418,15 +419,37 @@ func (b *Box) Start(ctx context.Context) error {
 	b.profileHash = phash
 	b.mu.Unlock()
 	baseKey := b.e.baselineKey(b.driver.Name()+runtimeKey(b.spec.Runtime), phash)
-	drv, err := b.driver.Start(ctx, driver.Spec{
+	dspec := driver.Spec{
 		ID: b.spec.Name, Limits: driver.Limits{MemoryBytes: b.spec.Limits.Memory, CPUCores: cpu, PIDs: b.spec.Limits.PIDs},
 		ArtifactsDir: filepath.Join(b.dir(), "artifacts"), Init: b.e.cfg.init, Deno: b.e.cfg.deno,
 		Stderr: &initLog{b: b}, RootFS: rootfs, OOMScoreAdj: b.e.cfg.oomAdj, BaselineRSS: b.e.baselineRSS(baseKey),
 		Runtime: b.spec.Runtime,
-	})
+	}
+	// rtbench: restore a prewarmed snapshot if the driver offers it (snapshot.go); else, or if it fails, cold.
+	snapKey := ""
+	if dir, key, err := b.e.snapshotFor(ctx, b.driver, dspec, phash); err == nil {
+		dspec.Snapshot, snapKey = dir, key
+	} else if !errors.Is(err, errNoSnapshot) {
+		b.e.cfg.logger.Warn("no snapshot, starting cold", "box", b.spec.Name, "err", err)
+	}
+	// TSBOX_SNAPSHOT_REQUIRE=1 (tests): no cold fallback, so a test really runs on a restored box.
+	require := os.Getenv("TSBOX_SNAPSHOT_REQUIRE") == "1" && b.e.snapshotOn(b.driver.Name())
+	if require && snapKey == "" {
+		err := errors.New("snapshot start required (TSBOX_SNAPSHOT_REQUIRE), but no snapshot")
+		return failStart(err.Error(), err)
+	}
+	drv, err := b.driver.Start(ctx, dspec)
+	if err != nil && snapKey != "" && !require {
+		b.e.snapshotFailed(snapKey, err)
+		dspec.Snapshot, snapKey = "", ""
+		drv, err = b.driver.Start(ctx, dspec)
+	}
 	if err != nil {
 		return failStart(err.Error(), err)
 	}
+	b.mu.Lock()
+	b.fromSnapshot = snapKey != ""
+	b.mu.Unlock()
 	b.mu.Lock()
 	b.drv = drv
 	b.out = make(chan []byte, writeQueue)
@@ -446,6 +469,9 @@ func (b *Box) Start(ctx context.Context) error {
 	}
 	if err != nil {
 		_ = drv.Kill()
+		if snapKey != "" {
+			b.e.snapshotFailed(snapKey, err)
+		}
 		return failStart("Start: "+err.Error(), fmt.Errorf("box %q: %w", b.spec.Name, err))
 	}
 	b.mu.Lock()
@@ -1075,6 +1101,7 @@ func (b *Box) Status() BoxStatus {
 		Name: b.spec.Name, Driver: b.driver.Name(), Runtime: b.spec.Runtime, Isolated: b.driver.Isolated(), State: b.state,
 		Error: b.errMsg, Started: b.started, Limits: b.spec.Limits, Labels: b.spec.Labels,
 		SDKs: b.sdkInfo(), DroppedEvents: b.droppedEvents, Expose: b.spec.Expose, Endpoints: b.endpointsLocked(),
+		FromSnapshot: b.fromSnapshot,
 	}
 	if b.spec.hasTriggers() {
 		b.trig.mu.Lock()

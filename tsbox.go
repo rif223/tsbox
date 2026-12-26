@@ -362,6 +362,8 @@ type BoxStatus struct {
 	Endpoints []string `json:"endpoints,omitempty"`
 	// Triggers counts cron runs, wakes, idle stops and queue deliveries (boxes with http or triggers).
 	Triggers *TriggerStats `json:"triggers,omitempty"`
+	// FromSnapshot: the last start restored a snapshot (rtbench, snapshot.go) instead of booting.
+	FromSnapshot bool `json:"fromSnapshot,omitempty"`
 }
 
 // ScriptStats are measurements of a script (RSS/threads measured by init, heap reported by the script).

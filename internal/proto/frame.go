@@ -37,6 +37,8 @@ const (
 	// host ⇄ init (box watchdog)
 	TPing = "ping"
 	TPong = "pong"
+	// host → init, first frame after a box was restored from a snapshot (rtbench; P: Resume)
+	TResume = "resume"
 
 	// init → host
 	THello  = "hello"  // init is ready (P: Hello)
@@ -66,7 +68,7 @@ const (
 )
 
 var knownTypes = map[string]bool{
-	TStart: true, TStop: true, TRet: true, TEvent: true, TPing: true, TPong: true,
+	TStart: true, TStop: true, TRet: true, TEvent: true, TPing: true, TPong: true, TResume: true,
 	THello: true, TExit: true, TPStats: true,
 	TReady: true, TLog: true, TCall: true, TSub: true, TUnsub: true, TStats: true, TAlive: true,
 	THealthProbe: true, THealth: true,
@@ -115,6 +117,13 @@ type Hello struct {
 	BaselineRSS int64 `json:"baselineRss,omitempty"`
 	// Runtime is the JavaScript runtime init starts the scripts with (rtbench; "deno" without a runtime list).
 	Runtime string `json:"runtime,omitempty"`
+	// Template: init runs as the template of a snapshot (rtbench) and waits for resume before it serves.
+	Template bool `json:"template,omitempty"`
+}
+
+// Resume is the payload of resume: fresh entropy of the host for the restored box.
+type Resume struct {
+	Entropy []byte `json:"entropy"`
 }
 
 // Start is the payload of start.
