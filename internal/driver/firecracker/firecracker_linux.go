@@ -72,7 +72,7 @@ type Driver struct {
 	userns *userNS // without root: the user-namespace jail (userns_linux.go)
 }
 
-// New checks the prerequisites: /dev/kvm, firecracker, kernel, mkfs.ext4/debugfs, the rootfs and, without
+// New checks the prerequisites: /dev/kvm, firecracker, kernel, mkfs.ext4/debugfs/e2fsck, the rootfs and, without
 // root, a delegated cgroup and what the user-namespace jail needs.
 func New(cfg Config) (*Driver, error) {
 	if cfg.Firecracker == "" {
@@ -112,7 +112,7 @@ func New(cfg Config) (*Driver, error) {
 	if _, err := os.Stat(cfg.Kernel); err != nil {
 		return nil, fmt.Errorf("firecracker: guest kernel: %w", err)
 	}
-	for _, tool := range []string{"mkfs.ext4", "debugfs"} {
+	for _, tool := range []string{"mkfs.ext4", "debugfs", "e2fsck"} {
 		if _, err := exec.LookPath(tool); err != nil {
 			return nil, fmt.Errorf("firecracker: %s not found (package e2fsprogs)", tool)
 		}

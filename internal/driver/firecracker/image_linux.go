@@ -19,8 +19,10 @@ import (
 	"github.com/rif223/tsbox/internal/profile"
 )
 
-// imageVersion changes when the layout of the images changes (mount points, /.tsbox).
-const imageVersion = "1"
+// imageVersion changes when the layout of the images changes (mount points, /.tsbox, /dev/console).
+// 2: /dev/console is a node in /dev; version 1 had an entry named "/dev/console" in the root directory, which
+// made the guest kernel fail every readdir of "/" with EIO.
+const imageVersion = "2"
 
 // guestDirs are mount points PID 1 needs on the read-only rootfs.
 var guestDirs = []string{"/.tsbox", "/proc", "/sys", "/dev", "/tmp", "/artifacts", "/work", "/core", "/src", "/sdk", "/denodir"}
@@ -138,14 +140,22 @@ func buildImage(ctx context.Context, rootfs, initBin, img string) error {
 	}
 	fmt.Fprintf(&script, "write %s /.tsbox/tsbox\n", initBin)
 	script.WriteString("sif /.tsbox/tsbox mode 0100755\nsif /.tsbox/tsbox uid 0\nsif /.tsbox/tsbox gid 0\n")
-	script.WriteString("mknod /dev/console c 5 1\n")
+	// The kernel opens /dev/console for PID 1. debugfs takes the last argument of mknod as a name in the
+	// current directory, not as a path.
+	if _, err := os.Lstat(filepath.Join(rootfs, "dev/console")); err != nil {
+		script.WriteString("cd /dev\nmknod console c 5 1\ncd /\n")
+	}
 	cmd := exec.CommandContext(ctx, "debugfs", "-w", "-f", "-", tmp)
 	cmd.Stdin = strings.NewReader(script.String())
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("debugfs: %v: %s", err, out)
 	}
-	// debugfs reports most errors only as text and exits with 0; check the result.
+	// debugfs reports most errors only as text and exits with 0; check the result: the binary is in place and
+	// the file system is clean (e2fsck finds names with "/" and other damage the guest kernel answers with EIO).
+	if out, err := exec.CommandContext(ctx, "e2fsck", "-fn", tmp).CombinedOutput(); err != nil {
+		return fmt.Errorf("e2fsck: %v: %s", err, out)
+	}
 	check := exec.CommandContext(ctx, "debugfs", "-R", "stat /.tsbox/tsbox", tmp)
 	if out, err := check.CombinedOutput(); err != nil || !strings.Contains(string(out), "Size: "+fmt.Sprint(st.Size())) {
 		return fmt.Errorf("debugfs: /.tsbox/tsbox missing in the image: %s", out)
