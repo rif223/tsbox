@@ -19,7 +19,6 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/rif223/tsbox/internal/driver"
@@ -223,13 +222,6 @@ func (en *snapEntry) unchanged() error {
 	return nil
 }
 
-func inode(fi os.FileInfo) uint64 {
-	if st, ok := fi.Sys().(*syscall.Stat_t); ok {
-		return uint64(st.Ino)
-	}
-	return 0
-}
-
 // manifest of a snapshot directory: the SHA-256 of every file.
 type snapManifest struct {
 	Key     string               `json:"key"`
@@ -338,7 +330,7 @@ func verifySnapshot(dir, key string) (map[string]*snapFile, error) {
 		if !fi.Mode().IsRegular() || fi.Mode().Perm()&0o222 != 0 || fi.Size() != f.Size {
 			return nil, fmt.Errorf("%s: wrong type, mode or size", name)
 		}
-		if st, ok := fi.Sys().(*syscall.Stat_t); ok && os.Geteuid() == 0 && st.Uid != 0 {
+		if uid, ok := fileOwner(fi); ok && os.Geteuid() == 0 && uid != 0 {
 			return nil, fmt.Errorf("%s: not owned by root", name)
 		}
 		sum, err := fileSHA256(p)

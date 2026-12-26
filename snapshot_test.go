@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -60,7 +61,7 @@ func TestSnapshotCreateAndReuse(t *testing.T) {
 		t.Fatalf("made %d dir %s key %s", d.made, dir, key)
 	}
 	fi, _ := os.Stat(e.snapRoot())
-	if fi.Mode().Perm() != 0o700 {
+	if runtime.GOOS != "windows" && fi.Mode().Perm() != 0o700 { // Windows has no Unix modes
 		t.Fatalf("snapshot root mode %v", fi.Mode())
 	}
 	if _, _, err := e.snapshotFor(context.Background(), d, spec, "phash"); err != nil || d.made != 1 {
