@@ -36,9 +36,18 @@ Read this before running hostile code with tsbox.
 ## Smaller residual risks
 
 - The **dev driver does not isolate** at all.
+- **Runtime choice:** a box picks its runtime among those the operator allows, so the weakest allowed one
+  counts. `deno` (opt-in) has the largest surface; `quickjs` the smallest.
+- **No type check for `v8`/`quickjs` boxes:** esbuild only strips types. That is a correctness, not an
+  isolation issue; check types in CI.
+- **Snapshot starts** (opt-in, Firecracker only): every restored box of one snapshot shares the address-space
+  layout and the Go runtime seeds of the guest agent; scripts start after the restore with fresh layouts and run
+  under other UIDs. Snapshots need the jailer.
+- **WebSockets** count as running requests: a box with open connections is not stopped when idle; bound it
+  with `maxConns` and `--ws-tenant-conns`.
 - With **`StartCPU`** (opt-in) a box may use up to 30 s more CPU than `CPU` at every start. Restarts of single
   scripts trigger no boost, and only the operator starts a box.
 - The **per-script RSS limit is approximate under gVisor** (`VmRSS − baseline`). The baseline (VmRSS of an empty
-  Deno) is measured once per rootfs and init binary; an idle script reports 0 RSS. The box memory limit is exact.
+  runtime) is measured once per rootfs and init binary; an idle script reports 0 RSS. The box memory limit is exact.
 - **Installed SDKs live in the daemon's state**; a user's `tsbox sdk add` does not affect the system daemon.
 - **Tenant quotas** sum the box limits, not measured use.

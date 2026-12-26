@@ -3,6 +3,68 @@
 All notable changes to tsbox. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions are the tags `v<version>` (see CONTRIBUTING.md, Releases).
 
+## [Unreleased]
+
+### Upgrading
+
+- **Existing images keep working:** an image without `/etc/tsbox/runtime.json` (every image of earlier
+  releases) runs all boxes with Deno, as before. To get the built-in runtimes, rebuild it:
+  `make runtimes rootfs`, or unpack the release archive `tsbox-runtimes_<version>_linux_amd64.tar.gz` to
+  `/usr/local/lib/tsbox/runtimes` and run `sudo tsbox setup --force` (with `--deno` to keep the runtime `deno`).
+- **Deno users:** scripts that only use `@tsbox/core`, SDKs and web APIs run unchanged on `v8`. Scripts that use
+  `Deno.*`, npm/jsr or remote imports need `--runtime deno`, which the daemon must allow:
+  `tsbox daemon --allow-runtime v8,quickjs,deno`. See [docs/runtimes.md](docs/runtimes.md#moving-from-deno).
+- `v8`/`quickjs` boxes are bundled with esbuild, which does not check types: add `deno check` or
+  `tsc --noEmit` to CI. The build cache is rebuilt once.
+
+### Added
+
+- **Built-in JavaScript runtimes** ([docs/runtimes.md](docs/runtimes.md)): `v8` (V8 15.8 jitless with the
+  V8 sandbox, the default of new images) and `quickjs` (QuickJS-ng 0.18 in wasmtime 51, AOT-compiled). Sources
+  and reproducible builds live in `runtimes/` (pinned tags, commits and checksums in
+  `runtimes/versions.env`; `make runtimes`).
+- **Runtime choice per box:** `tsbox run --runtime`, `"runtime"` in `tsbox.json`; the operator allows runtimes
+  with `tsbox daemon --allow-runtime`/`--default-runtime`, per tenant with `--tenant-runtime`. `tsbox doctor`,
+  `ps` and `inspect` show them; an error caused by a feature a runtime lacks (e.g. `Intl` in quickjs) gets a hint.
+- **Bundling without Deno:** esbuild as a Go library (`tsbox __bundle` in the build sandbox): file, JSON and
+  SDK imports, dynamic `import()` with fixed paths and patterns; npm, jsr, node and remote imports are refused.
+- **Triggers in the style of Workers** ([docs/triggers.md](docs/triggers.md)): `export default { fetch,
+  scheduled, queue }`, routing by host and path, scale to zero (`idleTimeout`), cron schedules without overlap,
+  durable queues with retries, backoff and dead letters; per-box and per-tenant limits.
+- **WebSockets** ([docs/websockets.md](docs/websockets.md)): `WebSocketPair`, `accept()`,
+  `Response(null, {status: 101, webSocket})`, through the gateway as frames; limits per box, client address and
+  tenant, message size, rate, idle timeout, ping/pong, origin check against cross-site WebSocket hijacking.
+- **Snapshot starts for Firecracker** (opt-in, [docs/snapshots.md](docs/snapshots.md)):
+  `tsbox daemon --snapshot-start firecracker` restores microVMs from a snapshot of a prewarmed, empty box
+  (start 1.2 s → 0.5 s, RAM per idle box 81 → 22 MiB), with fresh entropy per restore and verified, root-only
+  snapshot files. Not offered for gVisor, where a restore was barely faster than a cold start.
+- `make` targets (`tsbox`, `runtimes`, `rootfs`, `test`, `check`); `scripts/release.sh` adds the runtime archive.
+
+### Changed
+
+- Deno is optional: tsboxd starts without it; it is needed only for the runtime `deno`, Deno-based SDK
+  providers and the dev driver without `TSBOX_RUNTIME_SPEC`. `scripts/build-rootfs.sh` installs the runtimes
+  (`RUNTIMES`, checked against `SHA256SUMS`) and Deno only with `DENO=…`; `tsbox setup` got `--runtimes` and
+  `--deno`. A profile is an image with a runtime list or Deno.
+
+### Fixed
+
+- `v8`: handles created by the event loop lived in its outermost handle scope until the process ended, and with
+  them every stdin chunk: about 1.7 MiB/min more memory outside the JS heap under 100 timer ticks/s (≈1 MiB/h
+  for a typical script). Every loop turn and every call into JavaScript now has its own handle scope.
+- Firecracker: the rootfs image had an entry named `/dev/console` in its root directory (debugfs takes the
+  name literally), so every `readdir("/")` in the guest failed with EIO. Images are rebuilt once (layout
+  version 2) and checked with `e2fsck` after building; `e2fsck` is now required next to `mkfs.ext4` and
+  `debugfs`.
+- gVisor and Firecracker accept an image without Deno when it has a runtime list.
+- A daemon restart could fail to restore a box with "open …/artifacts/sha256/<hash>.js: no such file or
+  directory". All boxes are restored at once, and the cleanup of the artifact store after the first build
+  removed a store entry (unused for 7 days) that another box had just got from the build cache and was about
+  to copy. The cleanup now waits for running builds.
+- A script with many SDK calls in flight (e.g. 400 parallel `queue.send` that the host rate-limits) could be
+  ended with "backpressure: script does not read its messages": the queue towards the script also had a
+  limit of 256 frames. Only its byte limit (4 MiB) counts now.
+
 ## [0.9.0] - 2026-12-09
 
 ### Upgrading

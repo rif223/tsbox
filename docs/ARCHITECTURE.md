@@ -1,6 +1,6 @@
 # tsbox – Architecture
 
-tsbox runs TypeScript code on Deno in isolation, similar to how Docker runs containers: with one command, hard
+tsbox runs TypeScript code in isolation (on V8, QuickJS or Deno, [runtimes.md](runtimes.md)), similar to how Docker runs containers: with one command, hard
 limits and controlled capabilities (SDKs). It can be used as a CLI and as a Go library.
 
 **Status marks:** ✅ implemented and tested · 🟡 with limitations · ⬜ planned
@@ -15,13 +15,13 @@ on: [gvisor-spike.md](gvisor-spike.md); Firecracker compared with gVisor: [firec
 | Term | Meaning | Docker analogy |
 |---|---|---|
 | **Box** | Isolated environment with hard limits (RAM, CPU, PIDs), one trust domain. Exactly one sandbox under gVisor | container |
-| **Script** | TS entry point in a box, built into an artifact (SHA-256), runs as its own Deno process with its own UID | process in the container |
+| **Script** | TS entry point in a box, built into an artifact (SHA-256), runs as its own runtime process (`v8`, `quickjs` or `deno`) with its own UID | process in the container |
 | **Artifact** | Bundled JS in the content-addressed store `<state>/artifacts/sha256/<hash>.js` | image layer |
 | **SDK** | Capability made of manifest, TS module and provider | volume/network plugin |
 | **Provider** | Host side of an SDK: built-in (Go) or external process (any language, frames over stdio) | Docker plugin, LSP server |
 | **Grant** | Right of an SDK granted explicitly at start, e.g. `http:host=api.github.com` | `-v`, `-p` |
 | **Driver** | Isolation technology: `gvisor` (Linux, isolated), `firecracker` (Linux with KVM, one microVM per box, isolated, opt-in), `dev` (all systems, **not** isolated) | runtime (runc/runsc) |
-| **Rootfs/profile** | Debian minbase + Deno (`scripts/build-rootfs.sh`); `default` = `TSBOX_ROOTFS`, further named profiles at `TSBOX_PROFILES/<name>` (e.g. a different Deno version), fingerprint in `doctor` and `BoxStatus` | base image |
+| **Rootfs/profile** | Debian minbase + the runtimes and their list `/etc/tsbox/runtime.json`, optionally Deno (`scripts/build-rootfs.sh`); `default` = `TSBOX_ROOTFS`, further named profiles at `TSBOX_PROFILES/<name>` (e.g. other runtimes or a different Deno version), fingerprint in `doctor` and `BoxStatus` | base image |
 | **tsboxd** | Daemon with a local API (Unix socket or named pipe), persistent state and log files | dockerd |
 | **Project** | `tsbox.json` with several boxes, `tsbox up`/`down` | Compose project |
 | **Storage** | Storage area of stateful SDKs (kv), default = box name | named volume |
@@ -32,8 +32,8 @@ tsbox (CLI) ──HTTP/JSON over Unix socket or named pipe──▶ tsboxd ─�
  ├─ SDK registry: log, kv, http, echo, inbox, cron (bundled) + installed + local paths
  └─ box "bot" ── cgroup limits, one trust domain, labels
      ├─ tsbox-init (PID 1 in the sandbox)
-     ├─ script "main" ── Deno, UID 10001, heap/RSS/threads/run time/watchdog, restart policy
-     └─ script "cron" ── Deno, UID 10002
+     ├─ script "main" ── runtime, UID 10001, heap/RSS/threads/run time/watchdog, restart policy
+     └─ script "cron" ── runtime, UID 10002
 ```
 
 ## 2. Components and trust zones
@@ -46,9 +46,10 @@ T0'  external providers (host processes, installed by the operator)         trus
 T1   box (gVisor, --network=none, --host-uds=none, --overlay2=none, ro rootfs):
      tsbox-init as UID 0 of the sandbox, capabilities only SETUID/SETGID/KILL   considered compromisable
 ═════ pipes per script ═════════════════════════════════════════════════════════════════════
-T2   script: Deno, own UID, no capabilities, no_new_privs, RLIMIT_NPROC, empty environment,
-     --allow-read=<own artifact>, --no-remote --no-npm --no-config --no-lock    untrusted
-TB   build sandbox (gVisor, no network, UID 65534, sources ro, output via stdout)  untrusted
+T2   script: runtime (v8 jitless + V8 sandbox | quickjs in wasmtime | deno), own UID, no capabilities,
+     no_new_privs, RLIMIT_NPROC, empty environment, only its own artifact (deno: --allow-read=<artifact>,
+     --no-remote --no-npm --no-config --no-lock)                                 untrusted
+TB   build sandbox (gVisor or Firecracker build VM, esbuild or deno bundle, no network, UID 65534, sources ro, output via stdout)  untrusted
 ```
 
 | Component | Location | Task |
@@ -60,7 +61,7 @@ TB   build sandbox (gVisor, no network, UID 65534, sources ro, output via stdout
 | tsbox-init | `internal/initbox` (role `tsbox __init` of the same binary) | script processes, integrity, per-script limits, `sid` from the pipe |
 | Drivers | `internal/driver/{gvisor,firecracker,dev,cgroup}` | start the sandbox, channel, stats, `cgroup.kill`, build sandbox; box cgroups below `/sys/fs/cgroup/tsbox/<8 hex digits of the state directory>/<box>`, so engines with different state directories never share one |
 | Guest of the firecracker driver | `internal/fcguest`, `internal/fcproto` | PID 1 in the microVM (`__fcinit`), rights before exec (`__fcexec`), vsock protocol host ↔ guest |
-| Build | `internal/build` | `deno bundle --check --no-remote --no-npm`, boot entry, import map, artifact store, build cache by input hash |
+| Build | `internal/build` | esbuild (`tsbox __bundle`, runtimes `v8`/`quickjs`) or `deno bundle --check --no-remote --no-npm` (runtime `deno`), boot entry, import map, artifact store, build cache by input hash |
 | Protocol | `internal/proto`, `js/core/frames.ts` | frames `u32 BE | JSON`, ≤ 1 MiB, strict |
 | `@tsbox/core` | `js/core` | script side: console/stdout → log, heartbeat, `call`, `on`, `keepAlive`, `health`, `script` |
 | SDK system | `manifest/`, `sdk/`, `internal/sdkreg`, `internal/providers/*`, `sdks/` | manifest, provider API, registry, built-in and external providers |
@@ -265,7 +266,7 @@ for m, err := range c.Attach(ctx, client.CreateRequest{Spec: spec}) { … } // l
 - **Exit reasons:** `exit`, `crash`, `heap`, `rss`, `threads`, `oom`, `watchdog`, `timeout`, `integrity`, `protocol`, `backpressure`, `spawn_failed`, `killed`, `stopped`, `unhealthy`, `box_hung`, `box_died`, `box_shutdown`.
 - **Restart policy:** `no` | `on-failure` | `always`, backoff 1 s · 2^(n−1) up to 60 s. Circuit breaker: n failures in 10 min ⇒ `broken`. `integrity` and `protocol` never restart; a hung or dead box is quarantined.
 - **Profiles and host OOM:** `BoxSpec.Profile` selects the rootfs (gVisor only; `WithRootFS` = `default`, `WithProfilesDir` for others, `Engine.Profiles()` lists them with their fingerprint). `WithOOMScoreAdj` (default 500) applies to the host processes of every box.
-- **Build cache and platform:** unchanged scripts are not rebuilt (key over script directory, SDK modules, core, Deno version; `WithoutBuildCache()` turns it off). Real builds of an engine are limited (dev 4, gVisor and Firecracker 2); store entries unused for 7 days are removed. `WithGVisorPlatform("kvm")` or `TSBOX_PLATFORM` selects the gVisor platform (needs `/dev/kvm`). Without it the driver uses systrap, or kvm if a test sandbox shows that only kvm works on this host.
+- **Build cache and platform:** unchanged scripts are not rebuilt (key over script directory, SDK modules, core, bundler and its version; `WithoutBuildCache()` turns it off). Real builds of an engine are limited (dev 4, gVisor and Firecracker 2); store entries unused for 7 days are removed. `WithGVisorPlatform("kvm")` or `TSBOX_PLATFORM` selects the gVisor platform (needs `/dev/kvm`). Without it the driver uses systrap, or kvm if a test sandbox shows that only kvm works on this host.
 - **CPU boost at start (opt-in):** `Limits.StartCPU` (`--start-cpu`, `"startCpu"`) lets the box start with more CPU until all scripts are ready or have ended (at most 30 s); after that `Limits.CPU` applies. If the reset fails, the box is ended. Works under gVisor (cgroup `cpu.max`) and dev on Windows (job object).
 
 - **Gateway and exposed boxes:** `BoxSpec.Expose` (`tsbox run --expose`, `"expose"` in `tsbox.json`) makes a box reachable through the gateway (`Engine.GatewayHandler`, `tsbox daemon --gateway <addr>`) at `/<box>/` and activates `@tsbox/serve`. Scripts register endpoints with the method `endpoint` (`serve(handler)` = `""` = `/<box>/`, `serve("admin", …)` = `/<box>/admin/`; per run, `BoxStatus.Endpoints`). The gateway hands a request inside tsboxd to one script of the endpoint (round robin): event `request` with `endpoint`, the path without the prefix, `X-Forwarded-For/-Proto/-Host/-Prefix` set by the gateway (client values dropped). Responses lose `Set-Cookie` and get `Content-Security-Policy: sandbox` (one origin for all boxes); `Location: /…` keeps the prefix. No port is opened for a box. `Engine.Routes`, `GET /v1/routes`.
@@ -363,7 +364,7 @@ If the process dies, open calls fail with `unavailable`; the next open restarts 
 | I1 | Identity only from the channel | box = the driver's pipe, script = init's pipe; the `sid` in the frame is overwritten | E2E `TestIdentityAndStop`, fuzz |
 | I2 | No secret in the box | config stays on the host, `start` frame without secrets, init environment empty; tsboxd stores only references (`file:`/`env:`), `env:` values in memory only | `TestSecretsNotPersisted` (state, inspect, logs, events), `TestCanaryInBoxMemory` (memory of all box processes incl. the sentry's memfd, with positive control) ✅ |
 | I3 | Box without network and without ports (the gateway of tsboxd hands requests to it as frames) | `runsc --network=none`; Deno without `--allow-net` | `TestSiblingsAndNetwork` (TCP, UDP, DNS with a native process) ✅ |
-| I4 | Script only with its own artifact; no env/write/run/ffi/sys/net | Deno flags, empty environment, own UID | `TestEscape` (incl. `node:`, dynamic imports, workers) ✅ |
+| I4 | Script only with its own artifact; no env/write/run/ffi/sys/net | runtime without file, network and process APIs (deno: flags), empty environment, own UID | `TestEscape` (incl. `node:`, dynamic imports, workers) ✅ |
 | I5 | Bytes from the box do not crash the host | strict codec, `recover` for providers; sizes without NaN/Inf | 21 fuzz targets for all parsers (`scripts/fuzz.sh`, CI) ✅ |
 | I6 | DoS stays in the box or script | cgroup (no swap, cpu, pids), the kernel OOM hits the largest script, box watchdog with `cgroup.kill`; per script heap, RSS, threads (RLIMIT_NPROC), run time, watchdog; every queue bounded; host OOM hits boxes first (`oom_score_adj` 500, tsboxd −500) | `TestLimits`, `TestThreads`, `TestBoxOOM`, `TestOOMScoreAdj`, `TestLoadManyBoxes` ✅ |
 | I7 | SDK calls only within the grants | core + provider, default: deny | `TestSDK*`, provider unit tests ✅ |
@@ -379,7 +380,7 @@ If the process dies, open calls fail with `unavailable`; the next open restarts 
 - External providers are trusted code.
 - Bugs in gVisor or the kernel; side channels between boxes.
 - A compromised init can impersonate scripts of the same box (the box is the trust domain).
-- The per-script RSS limit is only approximate under gVisor (`VmRSS − baseline`, spike finding 1). init measures the baseline (VmRSS of an empty Deno, about 1 s) only at the first start of a rootfs and init binary; the engine keeps the value in `<state>/baseline-rss.json` and passes it to later starts. An idle script therefore reports 0 RSS.
+- The per-script RSS limit is only approximate under gVisor (`VmRSS − baseline`, spike finding 1). init measures the baseline (VmRSS of the idle runtime, about 1 s) only at the first start of a rootfs and init binary; the engine keeps the value in `<state>/baseline-rss.json` and passes it to later starts. An idle script therefore reports 0 RSS.
 - Access to tsboxd corresponds to the `docker` group: whoever reaches the socket starts boxes with the daemon's rights. The system daemon runs as the user `tsbox` without capabilities ([rootless-daemon.md](rootless-daemon.md)): the CLI uploads every script's directory (content-addressed build contexts), and only `file:` secrets are read by path, with that user's rights.
 - Installed SDKs live in the daemon's state; a user's `tsbox sdk add` does not affect the system daemon.
 
@@ -395,7 +396,8 @@ If the process dies, open calls fail with `unavailable`; the next open restarts 
 | host OOM hits boxes first | all box processes `oom_score_adj` 500 | the firecracker process 500 | init and scripts 500 | – | – |
 | build | build sandbox | build microVM | host | host | host |
 
-With `TSBOX_REQUIRE_ISOLATION=1` or `WithRequireIsolation()` tsbox refuses the dev driver. Deno is found via
+With `TSBOX_REQUIRE_ISOLATION=1` or `WithRequireIsolation()` tsbox refuses the dev driver. Deno (needed only for the runtime `deno`, Deno SDK providers and the dev driver
+without `TSBOX_RUNTIME_SPEC`) is found via
 `TSBOX_DENO`, `PATH` or the npm installation on Windows; the npm wrapper is skipped.
 
 ## 9. Project structure

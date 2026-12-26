@@ -1,62 +1,73 @@
-# Schnelle Kaltstarts per Snapshot (rtbench-Prototyp, Opt-in)
+# Snapshot starts (Firecracker, opt-in)
 
 ```sh
-tsbox daemon --snapshot-start gvisor,firecracker      # oder TSBOX_SNAPSHOT_START=gvisor
+tsbox daemon --snapshot-start firecracker      # or TSBOX_SNAPSHOT_START=firecracker; needs the jailer
 ```
 
-## Wie es funktioniert
+Firecracker boxes can start from a snapshot of a prewarmed, empty microVM instead of booting a kernel. Measured
+on one host (p50 of 20 starts; RAM: 8 idle boxes at the same time):
 
-Für jeden Schlüssel macht der Daemon beim ersten Start einen Snapshot einer **vorgewärmten, leeren
-Box**. Der Schlüssel besteht aus:
-
-- Treiber und dessen Version: runsc bzw. Firecracker, Jailer, Gast-Kernel;
-- Image, also Profil-Hash und Rootfs;
-- Laufzeit;
-- tsbox-Binary (SHA-256);
-- Limits: Speicher, CPU, PIDs, oom_score_adj.
-
-In der vorgewärmten Box ist die Laufzeit einmal geladen und liegt damit im Page-Cache, gVisor hat auch
-die Baseline gemessen. Es lief noch kein Skript, und `/artifacts` ist leer. Jeder weitere Start mit
-demselben Schlüssel stellt den Snapshot wieder her, statt zu booten. Scheitert das, startet die Box
-kalt, und der Snapshot wird verworfen; `TSBOX_SNAPSHOT_REQUIRE=1` schaltet diesen Rückfall für Tests
-ab. `tsbox inspect` zeigt `fromSnapshot: true`.
-
-**gVisor**
-- Die Vorlage ist `tsbox __init --snapshot-template`. Init sendet ein Hello mit `template` und wartet,
-  dann folgt `runsc checkpoint`.
-- Ein Start ist `runsc restore` mit dem Bundle der neuen Box (eigene Artefakte, cgroup, Limits, neue
-  Pipes) und dem Frame `resume`, der Entropie mitbringt. Init antwortet mit einem normalen Hello.
-
-**Firecracker** (nur mit Jailer)
-- Der Gast-Agent der Vorlage bekommt `ModeTemplate`. Er liest die Laufzeit in den Page-Cache, meldet
-  sich bereit und wartet.
-- Der Host pausiert die VM und schreibt einen Full-Snapshot (`vm.snap`, `vm.mem`).
-- Ein Start lädt beides in einen neuen, gejailten VMM (`/snapshot/load`).
-- Der Reset von vsock beim Laden weckt den Agenten. Er verbindet sich neu und bekommt den Header der
-  echten Box: Artefakte, Limits, 64 Byte Entropie und die Uhrzeit.
-
-## Sicherheit
-
-| Punkt | gVisor | Firecracker |
+| Firecracker | cold boot | snapshot start |
 |---|---|---|
-| Zufall (Kernel, `/dev/urandom`, crypto) | Ein Restore startet einen neuen Sentry-Prozess; dessen RNG liest getrandom des Hosts, so wird kein Zustand geteilt. | Der Agent mischt vor allem anderen 64 Byte vom Host per `RNDADDENTROPY` ein und erzwingt `RNDRESEEDCRNG`. Ohne das liefen alle Klone mit dem CRNG-Zustand des Snapshots weiter. |
-| `Math.random`-Seed, crypto in JS | Die Laufzeit startet erst nach dem Restore, ihr Seed ist frisch. | Ebenso, nach dem Reseed. |
-| ASLR der Skripte | Prozesse nach dem Restore haben ein neues Layout (gemessen: `results/snap-aslr-gvisor.txt`). | Prozesse entstehen nach dem Reseed, Kernel-ASLR ist frisch. |
-| Geteiltes Layout | Init (UID 0 der Sandbox, existiert schon in der Vorlage) hat in allen Klonen dasselbe Layout und dieselben Go-Runtime-Seeds; Skripte laufen unter anderen UIDs und können es nicht lesen. | Kernel-Layout: Firecracker bootet `vmlinux` direkt, ohne KASLR, also auch ohne Snapshot gleich. Der Agent (PID 1) ist in allen Klonen gleich. |
-| Reste fremder Daten | Die Vorlage hatte nie eine Box, ein Artefakt oder ein Skript; Artefakte kommen erst über das Bundle der neuen Box. | Ebenso. `vm.mem` ist `MAP_PRIVATE`, Schreibzugriffe des Gasts landen nie in der Datei. |
-| UID-Trennung | Unverändert: Init startet jedes Skript nach dem Restore mit eigener UID. | Ebenso. |
-| Uhr | Der Sentry nimmt die Host-Zeit. | Der Agent setzt die Wanduhr aus dem Header (`settimeofday`). |
-| Dateien | Verzeichnis `snapshots/` 0700 root, Dateien 0400. | Dateien 0444 (der gejailte VMM liest sie über Hardlinks in seinem Chroot, die Inhalte sind nicht geheim, schreiben kann niemand), Verzeichnis 0700 root. |
-| Integrität | `snapshot.json` enthält SHA-256 und Größe jeder Datei. Beim ersten Gebrauch nach dem Daemon-Start werden die Hashes geprüft. Vor jedem Restore werden Größe, mtime, Inode und fehlende Schreibbits geprüft. Bei Abweichung oder fremden Dateien wird der Snapshot neu gemacht. | Ebenso. |
+| `tsbox run -d` (v8 / quickjs) | 1211 / 1191 ms | 495 / 501 ms |
+| `tsbox run -q hello.ts` (v8 / quickjs) | 1631 / 1431 ms | 1029 / 829 ms |
+| first HTTP request of a sleeping box (v8 / quickjs) | 1388 / 1270 ms | 725 / 541 ms |
+| RAM per idle box, PSS (v8 / quickjs) | 81 / 64 MiB | 22 / 16 MiB |
 
-**Grenzen**
-- Eine Änderung mit gleicher Größe und zurückgesetzter mtime durch root fällt erst beim nächsten
-  Daemon-Start auf. Wer root ist, kontrolliert ohnehin den Daemon.
-- Firecracker-Snapshots gibt es nur mit Jailer: Der Snapshot enthält chroot-relative Pfade.
-- VMGenID nutzt der Prototyp nicht, das Reseed übernimmt der Agent.
-- Snapshots verbrauchen Platz: gVisor wenige MiB, Firecracker etwa so viel wie der Gast-RAM, z. B.
-  192 MiB. Es bleiben höchstens 8 Snapshots, die zuletzt benutzten.
+The RAM drops because the guest memory of every restored box is a private mapping of the same snapshot file:
+pages a box never writes are shared through the page cache.
 
-Code: `snapshot.go`, `internal/driver/gvisor/snapshot.go`, `internal/driver/firecracker/snapshot_linux.go`,
-`internal/fcguest` (`template`, `warm`), `internal/initbox` (`--snapshot-template`, `resume`),
+gVisor boxes always start cold: a gVisor restore was hardly faster than a cold start (166 vs. 176 ms for v8,
+162 vs. 166 ms for quickjs) and used 3–4 MiB more per box, so tsbox does not offer it.
+
+## How it works
+
+For every key the daemon makes, at the first start, a snapshot of a **prewarmed, empty box**. The key is:
+
+- Firecracker, jailer and guest kernel (versions);
+- the image (profile hash, rootfs);
+- the runtime;
+- the tsbox binary (SHA-256);
+- the limits: memory, CPU, PIDs, oom_score_adj.
+
+Making and using a snapshot:
+
+- The guest agent of the template gets `ModeTemplate`. It reads the runtime into the page cache, reports ready
+  and waits. No script ran, `/artifacts` is empty.
+- The host pauses the VM and writes a full snapshot (`vm.snap`, `vm.mem`).
+- Every further start with the same key loads both into a new, jailed VMM (`/snapshot/load`). Loading resets
+  vsock, which wakes the agent. It reconnects and gets the header of the real box: artifacts, limits, 64 bytes
+  of entropy and the wall-clock time.
+
+If a restore fails, the box starts cold and the snapshot is dropped (`TSBOX_SNAPSHOT_REQUIRE=1` turns this
+fallback off for tests). `tsbox inspect` shows `fromSnapshot: true`.
+
+## Security
+
+| Concern | Handling |
+|---|---|
+| Randomness (kernel, `/dev/urandom`, crypto) | Before anything else the agent mixes 64 bytes from the host in (`RNDADDENTROPY`) and forces `RNDRESEEDCRNG`. Without it every clone would continue with the CRNG state of the snapshot. |
+| `Math.random` seed, crypto in JS | The runtime starts after the reseed; its seed is fresh. |
+| ASLR | Script processes start after the reseed with a fresh layout. The kernel layout is the same in every clone, as without a snapshot: Firecracker boots `vmlinux` directly, without KASLR. The agent (PID 1) is the same in every clone. |
+| Data of other boxes | The template never had a box, an artifact or a script. `vm.mem` is mapped `MAP_PRIVATE`; guest writes never reach the file. |
+| UID separation | Unchanged: every script runs with its own UID. |
+| Clock | The agent sets the wall clock from the header (`settimeofday`). |
+| Files | Directory `snapshots/` 0700 root; files 0444 (the jailed VMM reads them through hard links in its chroot; the contents are not secret, nobody can write them). |
+| Integrity | `snapshot.json` holds SHA-256 and size of every file. The hashes are verified at the first use after a daemon start, size, mtime, inode and missing write bits before every restore. Any difference or a foreign file makes the daemon build the snapshot again. |
+
+Tested end to end per runtime: four boxes from one snapshot differ in `Math.random`, `crypto.getRandomValues`
+and `randomUUID` and have the current time; a changed file (size), a flipped byte with the size and mtime kept
+(found after a daemon restart) and a world-writable file are each refused and the snapshot is made again. The Go
+attack tests (`TestEscape`, `TestLimits`, `TestThreads`, `TestSiblingsAndNetwork`) pass with
+`TSBOX_SNAPSHOT_START=firecracker TSBOX_SNAPSHOT_REQUIRE=1`.
+
+**Limits**
+- A same-size change with the mtime reset by root is only found at the next daemon start. Whoever is root
+  controls the daemon anyway.
+- Snapshots need the jailer: the snapshot contains chroot-relative paths.
+- VMGenID is not used; the agent reseeds.
+- A snapshot takes about the guest RAM on disk (e.g. 192 MiB). At most 8 snapshots are kept, the most recently
+  used.
+
+Code: `snapshot.go`, `internal/driver/firecracker/snapshot_linux.go`, `internal/fcguest` (`template`, `warm`),
 `internal/reseed`.

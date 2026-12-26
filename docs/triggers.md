@@ -1,7 +1,7 @@
-# Triggers: HTTP, Cron, Queues (rtbench prototype)
+# Triggers: HTTP, cron, queues
 
 A script can export handlers in the style of Cloudflare Workers; tsboxd calls them. Works with every
-runtime (`--runtime v8|quickjs`) and driver (gVisor, Firecracker, dev).
+runtime (`--runtime v8|quickjs|deno`) and driver (gVisor, Firecracker, dev).
 
 ```ts
 import { queue } from "@tsbox/triggers";
