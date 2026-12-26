@@ -368,7 +368,7 @@ func (m *Manifest) ResolveConfigEnv(raw map[string]string, lookup func(string) (
 			continue
 		}
 		if c.Required {
-			return nil, fmt.Errorf("SDK %q needs the setting %q (%s): --sdk-config %s:%s=...", m.Name, k, c.Description, m.Name, k)
+			return nil, fmt.Errorf("SDK %q needs the setting %q (%s): --sdk-config %s:%s=<value>", m.Name, k, c.Description, m.Name, k)
 		}
 		if c.Default != "" {
 			out[k] = c.Default

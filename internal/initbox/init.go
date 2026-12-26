@@ -118,13 +118,13 @@ func Main(args []string) int {
 	})})
 	stopStats := make(chan struct{})
 	go s.pstatsLoop(stopStats)
-	err = s.readHost(br)
+	err = s.readHost(br) // ends only with an error: io.EOF when the host closes the pipe
 	close(stopStats)
-	if err != nil && !errors.Is(err, io.EOF) {
+	if !errors.Is(err, io.EOF) {
 		fmt.Fprintln(os.Stderr, "tsbox-init: protocol error from the host:", err)
 	}
 	s.shutdown()
-	if err != nil && !errors.Is(err, io.EOF) {
+	if !errors.Is(err, io.EOF) {
 		return 1
 	}
 	return 0

@@ -74,7 +74,7 @@ func fcArch() (string, error) {
 	case "arm64":
 		return "aarch64", nil
 	}
-	return "", fmt.Errorf("Firecracker does not support %s", runtime.GOARCH)
+	return "", fmt.Errorf("there is no Firecracker for %s", runtime.GOARCH)
 }
 
 // setupFirecracker installs the firecracker binary (if missing) and the guest kernel (if missing).
