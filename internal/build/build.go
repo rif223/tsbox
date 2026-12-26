@@ -397,11 +397,12 @@ var workerExport = regexp.MustCompile(`(?m)^\s*export\s+default\b`)
 
 // entryFor is the generated entry: boot first (console, stdout and heartbeat are set up before script code
 // runs), then the script. A script with "export default" is imported as a module whose default export goes
-// to js/core/worker.ts (only then: a namespace import of a script without exports makes the bundler wrap it
+// to js/core/worker.ts, which is evaluated before the script (WebSocketPair and Response with status 101 are
+// there from the start; only then: a namespace import of a script without exports makes the bundler wrap it
 // as CommonJS).
 func entryFor(src, url string) string {
 	if b, err := os.ReadFile(src); err == nil && workerExport.Match(b) {
-		return fmt.Sprintf("import \"@tsbox/core/boot\";\nimport * as __tsboxModule from %q;\nimport { attach as __tsboxAttach } from \"@tsbox/core/worker\";\n__tsboxAttach(__tsboxModule);\n", url)
+		return fmt.Sprintf("import \"@tsbox/core/boot\";\nimport { attach as __tsboxAttach } from \"@tsbox/core/worker\";\nimport * as __tsboxModule from %q;\n__tsboxAttach(__tsboxModule);\n", url)
 	}
 	return fmt.Sprintf("import \"@tsbox/core/boot\";\nimport %q;\n", url)
 }

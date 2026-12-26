@@ -3,7 +3,9 @@
   "version": "0.1.0",
   "tsbox": "^0.1",
   "description": "HTTP through the gateway of tsboxd for exposed boxes (tsbox run --expose): requests to /<box>/ become events, the script answers (the box keeps no network)",
-  "provider": { "builtin": "serve" },
+  "provider": {
+    "builtin": "serve"
+  },
   "config": {
     "token": {
       "type": "secret",
@@ -19,8 +21,16 @@
       "default": "512Ki",
       "description": "largest request body (at most 512Ki); larger ones get 413"
     },
-    "rate": { "type": "string", "default": "50/s", "description": "requests per second for the box; above it 429" },
-    "burst": { "type": "int", "default": "100", "description": "burst of the request rate" },
+    "rate": {
+      "type": "string",
+      "default": "50/s",
+      "description": "requests per second for the box; above it 429"
+    },
+    "burst": {
+      "type": "int",
+      "default": "100",
+      "description": "burst of the request rate"
+    },
     "concurrency": {
       "type": "int",
       "default": "16",
@@ -44,10 +54,24 @@
       "maxParams": "760Ki",
       "maxResult": "64",
       "timeout": "5s",
-      "description": "answer to a request: {id, status, headers, body (base64, at most 512Ki)}"
+      "description": "answer to a request: {id, status, headers, body (base64, at most 512Ki), ws (status 101: accept the WebSocket)}"
+    },
+    "ws": {
+      "rate": "500/s",
+      "burst": 1000,
+      "concurrency": 2,
+      "maxParams": "1020Ki",
+      "maxResult": "64Ki",
+      "timeout": "5s",
+      "description": "WebSocket messages and closes, in order: {items: [{id, data | b64 | close: {code, reason}}]}; returns {closed: [ids]}"
     }
   },
   "events": {
-    "request": { "description": "an HTTP request: {id, endpoint, method, url, headers, body (base64), remote}" }
+    "request": {
+      "description": "an HTTP request: {id, endpoint, method, url, headers, body (base64), remote}"
+    },
+    "ws": {
+      "description": "WebSocket of an accepted upgrade: {id, type: message | close, data (text) | b64 (binary), code, reason}"
+    }
   }
 }

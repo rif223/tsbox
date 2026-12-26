@@ -5,6 +5,7 @@ package main
 import (
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/rif223/tsbox"
@@ -112,4 +113,27 @@ func triggerOptions(rate, tenantLabel string, hosts []string) ([]tsbox.Option, e
 		opts = append(opts, tsbox.WithTenantHTTPHosts(m))
 	}
 	return opts, nil
+}
+
+// wsOptions turns --ws-max-conns-per-ip and --ws-tenant-conns into an engine option.
+func wsOptions(perIP int, tenantLabel string, plans []string) ([]tsbox.Option, error) {
+	if perIP < 0 {
+		return nil, fmt.Errorf("--ws-max-conns-per-ip must not be negative")
+	}
+	var m map[string]int
+	if len(plans) > 0 {
+		if tenantLabel == "" {
+			return nil, fmt.Errorf("--ws-tenant-conns needs --tenant-label")
+		}
+		m = map[string]int{}
+		for _, p := range plans {
+			k, v, ok := strings.Cut(p, "=")
+			n, err := strconv.Atoi(v)
+			if !ok || k == "" || err != nil || n < 0 {
+				return nil, fmt.Errorf("--ws-tenant-conns %q: expected tenant=N", p)
+			}
+			m[k] = n
+		}
+	}
+	return []tsbox.Option{tsbox.WithWebSocketLimits(perIP, m)}, nil
 }

@@ -57,6 +57,8 @@ type HTTPSpec struct {
 	Concurrency int    `json:"concurrency,omitempty"`
 	Rate        string `json:"rate,omitempty"`
 	Burst       int    `json:"burst,omitempty"`
+	// WebSocket allows upgrades in the fetch handler (ws.go); off without it.
+	WebSocket *WebSocketSpec `json:"webSocket,omitempty"`
 }
 
 // TriggerSpec are cron schedules and queues of a box (tsbox.json "triggers").
@@ -158,6 +160,11 @@ func validateTriggers(s *BoxSpec) error {
 		}
 		if _, err := parseDur(h.IdleTimeout, 0, minIdleTimeout, maxIdleTimeout, "http idleTimeout"); err != nil {
 			return err
+		}
+		if h.WebSocket != nil {
+			if _, err := h.wsLimits(); err != nil {
+				return err
+			}
 		}
 		s.Expose = true // activates @tsbox/serve
 	}

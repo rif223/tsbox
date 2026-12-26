@@ -73,7 +73,9 @@ type config struct {
 	logMax           int64
 	kvStore          kvstore.Store
 	quotaLabel       string
-	httpRules        httpRules // triggers.go
+	httpRules        httpRules      // triggers.go
+	wsPerIP          int            // ws.go
+	wsPerTenant      map[string]int // ws.go
 	quotaFn          func(tenant string) Quota
 }
 
@@ -177,6 +179,7 @@ type Engine struct {
 	boxes   map[string]*Box
 	serve   serveState   // @tsbox/serve: open requests and limits
 	gateway gatewayState // the gateway: counters
+	ws      wsState      // open WebSockets (ws.go)
 	queues  queueStore   // queue.go
 	trigMu  sync.Mutex
 	trigOff chan struct{}
@@ -578,6 +581,7 @@ func (e *Engine) Close(ctx context.Context) error {
 		close(e.trigOff)
 	}
 	e.trigMu.Unlock()
+	e.wsCloseAll()
 	e.mu.Lock()
 	list := make([]*Box, 0, len(e.boxes))
 	for _, b := range e.boxes {

@@ -60,6 +60,9 @@ func daemonCmd(args []string) int {
 	httpMaxConns := fs.Int("http-max-conns", 1024, "open connections of the gateway at most")
 	httpMaxConnsIP := fs.Int("http-max-conns-per-ip", 64, "open connections of the gateway per client address at most")
 	httpHeaderTimeout := fs.Duration("http-header-timeout", 5*time.Second, "time a client has for the request headers (Slowloris)")
+	wsPerIP := fs.Int("ws-max-conns-per-ip", 32, "open WebSockets per client address at most (0 = no limit)")
+	var wsTenant multi
+	fs.Var(&wsTenant, "ws-tenant-conns", "open WebSockets of a tenant at most (its plan): tenant=N, * = default, e.g. *=200 (repeatable)")
 	httpMaxHeader := fs.Int("http-max-header", 16<<10, "bytes of request line and headers at most")
 	gateway := fs.String("gateway", os.Getenv("TSBOX_GATEWAY"), "the one address for incoming HTTP: exposed boxes answer at /<box>/, e.g. 0.0.0.0:8080 (default: TSBOX_GATEWAY; off without it)")
 	usageFor(fs, "daemon [flags] | daemon stop [-f]   (tsboxd: local API for ps, logs, stats, ...)")
@@ -140,6 +143,12 @@ func daemonCmd(args []string) int {
 		*gateway = *httpListen
 	}
 	cfg.GatewayMaxConns, cfg.GatewayMaxConnsPerIP, cfg.GatewayHeaderTimeout, cfg.GatewayMaxHeader = *httpMaxConns, *httpMaxConnsIP, *httpHeaderTimeout, *httpMaxHeader
+	if opts, err := wsOptions(*wsPerIP, *tenantLabel, wsTenant); err != nil {
+		fmt.Fprintln(os.Stderr, "tsbox daemon:", err)
+		return 2
+	} else {
+		cfg.Engine = append(cfg.Engine, opts...)
+	}
 	if opts, err := triggerOptions(*httpTenantRate, *tenantLabel, tenantHosts); err != nil {
 		fmt.Fprintln(os.Stderr, "tsbox daemon:", err)
 		return 2
