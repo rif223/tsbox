@@ -277,43 +277,34 @@ func bundle(ctx context.Context, o Options, src string) (Artifact, error) {
 	return Store(o.StoreDir, b)
 }
 
-// Store puts b into the store content-addressed (atomically, write-protected) and returns the artifact.
+// Store puts b into the store content-addressed (crash-safe, write-protected) and returns the artifact. An
+// existing entry counts only if its content still matches its name: after a power loss it can be empty or
+// partial (written by an older tsbox without fsync), and it is then replaced.
 func Store(dir string, b []byte) (Artifact, error) {
 	sum := sha256.Sum256(b)
 	h := hex.EncodeToString(sum[:])
 	dst := filepath.Join(dir, "sha256", h+".js")
-	if _, err := os.Stat(dst); err == nil {
+	a := Artifact{Path: dst, SHA256: h, Size: int64(len(b))}
+	if got, err := fsutil.FileSHA256(dst); err == nil && got == h {
 		touch(dst)
-		return Artifact{Path: dst, SHA256: h, Size: int64(len(b))}, nil
+		return a, nil
 	}
 	// One writer per process: on Windows renaming onto the read-only file of a parallel build with the
 	// same content fails, and fsutil.Rename would retry for about 4 s.
 	storeMu.Lock()
 	defer storeMu.Unlock()
-	if _, err := os.Stat(dst); err == nil {
-		return Artifact{Path: dst, SHA256: h, Size: int64(len(b))}, nil
+	if got, err := fsutil.FileSHA256(dst); err == nil && got == h {
+		return a, nil
 	}
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		return Artifact{}, err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(dst), ".tmp-*")
-	if err != nil {
-		return Artifact{}, err
-	}
-	_, werr := tmp.Write(b)
-	cerr := tmp.Close()
-	if werr != nil || cerr != nil {
-		os.Remove(tmp.Name())
-		return Artifact{}, fmt.Errorf("writing artifact: %v %v", werr, cerr)
-	}
-	_ = os.Chmod(tmp.Name(), 0o444)
-	if err := fsutil.Rename(tmp.Name(), dst); err != nil {
-		os.Remove(tmp.Name())
-		if _, serr := os.Stat(dst); serr != nil { // a parallel build of the same content is not an error
-			return Artifact{}, err
+	if err := fsutil.WriteFileDurable(dst, b, 0o444); err != nil {
+		if got, serr := fsutil.FileSHA256(dst); serr != nil || got != h { // a parallel build of the same content is not an error
+			return Artifact{}, fmt.Errorf("writing artifact: %w", err)
 		}
 	}
-	return Artifact{Path: dst, SHA256: h, Size: int64(len(b))}, nil
+	return a, nil
 }
 
 // outsideURL finds modules in deno's diagnostics. In the build sandbox the script's directory is /src, so an

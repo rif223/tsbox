@@ -3,6 +3,8 @@ package tsbox
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -337,6 +339,29 @@ func (b *Box) build(ctx context.Context) error {
 	return first
 }
 
+// copyArtifact copies an artifact of the store into the box directory adir, crash-safe: the copy is what a
+// restore after a power loss starts from. The content must match its SHA-256; a damaged store entry is an
+// error (the next build replaces it, see build.Store), never a damaged copy.
+func copyArtifact(src, sha string, adir string) (string, error) {
+	data, err := os.ReadFile(src)
+	if err != nil {
+		return "", err
+	}
+	if sum := sha256.Sum256(data); hex.EncodeToString(sum[:]) != sha {
+		return "", fmt.Errorf("artifact %s in the store is damaged (power loss?); build again", filepath.Base(src))
+	}
+	dst := filepath.Join(adir, sha+".js")
+	if got, err := fsutil.FileSHA256(dst); err == nil && got == sha {
+		return dst, nil // a parallel script of the same box with the same content
+	}
+	if err := fsutil.WriteFileDurable(dst, data, 0o444); err != nil {
+		if got, serr := fsutil.FileSHA256(dst); serr != nil || got != sha {
+			return "", err
+		}
+	}
+	return dst, nil
+}
+
 // testAfterBundle runs in buildScript between the bundle and the copy of the artifact (tests only).
 var testAfterBundle func(*Engine)
 
@@ -356,15 +381,9 @@ func (b *Box) buildScript(ctx context.Context, s *script, adir string) error {
 	if testAfterBundle != nil {
 		testAfterBundle(b.e)
 	}
-	data, err := os.ReadFile(a.Path)
+	dst, err := copyArtifact(a.Path, a.SHA256, adir)
 	if err != nil {
 		return err
-	}
-	dst := filepath.Join(adir, a.SHA256+".js")
-	if err := os.WriteFile(dst, data, 0o444); err != nil && !os.IsExist(err) {
-		if _, serr := os.Stat(dst); serr != nil {
-			return err
-		}
 	}
 	s.artifact = build.Artifact{Path: dst, SHA256: a.SHA256, Size: a.Size, Cached: a.Cached}
 	return nil
