@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds the built-in JavaScript runtimes of tsbox (Linux x86_64, as a normal user; needs git, curl, gcc, python3,
-# about 40 GB and 1-2 hours for the first V8 build):
+# binutils, pkg-config, the glib headers (libglib2.0-dev), about 40 GB and 1-2 hours for the first V8 build):
 #
 #   runtimes/build.sh [v8|quickjs|typescript|all]   (default: all; make runtimes)
 #

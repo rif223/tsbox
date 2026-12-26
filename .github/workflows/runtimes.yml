@@ -1,6 +1,6 @@
 name: runtimes
 
-# Builds the built-in runtimes v8 and quickjs and the type checker (runtimes/build.sh all) and packs them
+# Builds the built-in runtimes v8 and quickjs and the type checker (runtimes/build.sh) and packs them
 # (scripts/pack-runtimes.sh). CI and releases do not build V8 (1-2 hours, about 40 GB): they download the archive
 # of the release runtimes-<RUNTIMES_RELEASE> pinned in runtimes/prebuilt.env (scripts/fetch-runtimes.sh). Run this
 # workflow after a change of runtimes/: it reports the archive's SHA-256 for runtimes/prebuilt.env, compares it
@@ -31,9 +31,12 @@ jobs:
           sudo docker image prune --all --force >/dev/null || true
           df -h /
       - name: Tools
-        run: sudo apt-get update && sudo apt-get install -y build-essential git curl python3 binutils
+        run: sudo apt-get update && sudo apt-get install -y build-essential git curl python3 binutils pkg-config libglib2.0-dev
       - name: Build
-        run: NINJA_JOBS=$(nproc) bash runtimes/build.sh all
+        run: | # V8 last: a problem with the others shows after minutes, not hours
+          bash runtimes/build.sh typescript
+          bash runtimes/build.sh quickjs
+          NINJA_JOBS=$(nproc) bash runtimes/build.sh v8
       - name: Pack
         id: pack
         run: |
