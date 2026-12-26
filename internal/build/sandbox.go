@@ -77,7 +77,16 @@ func bundleSandbox(ctx context.Context, o Options, src, coreDir string) (Artifac
 	}}
 	if o.Esbuild {
 		inv.Tool, inv.Args = "tsbox", []string{"__bundle", "--import-map", boxWork + "/import_map.json",
-			"--root", boxWork, "--root", boxCore, "--root", boxSrc, "--root", boxSDK, boxWork + "/entry.ts"}
+			"--root", boxWork, "--root", boxCore, "--root", boxSrc, "--root", boxSDK}
+		if o.Check != nil {
+			cfg, err := writeCheck(*o.Check, entrySrc, imports, work, boxWork)
+			if err != nil {
+				return Artifact{}, err
+			}
+			inv.Args = append(inv.Args, "--check", cfg, "--tsc", o.Check.TSC, "--ts-version", o.Check.Version,
+				"--check-cwd", path.Join(boxSrc, path.Dir(filepath.ToSlash(rel))))
+		}
+		inv.Args = append(inv.Args, boxWork+"/entry.ts")
 	}
 	out, diag, err := o.Runner(ctx, inv)
 	if err != nil {
@@ -86,7 +95,11 @@ func bundleSandbox(ctx context.Context, o Options, src, coreDir string) (Artifac
 			return Artifact{}, fmt.Errorf("build sandbox: %w", err)
 		}
 		text = strings.ReplaceAll(text, "file://"+boxSrc+"/", "")
-		return Artifact{}, &Error{Output: text, Hint: hint(text)}
+		h := hint(text)
+		if o.Check != nil && tsDiag.MatchString(text) {
+			h = typeHint(text, *o.Check)
+		}
+		return Artifact{}, &Error{Output: text, Hint: h}
 	}
 	if len(out) == 0 {
 		return Artifact{}, fmt.Errorf("build sandbox returned no bundle: %s", diag)

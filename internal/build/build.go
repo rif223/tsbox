@@ -47,8 +47,11 @@ type Options struct {
 	// no cache.
 	Toolchain string
 	NoCache   bool // bypass the build cache
-	// Esbuild bundles with esbuild (esbuild.go) instead of deno bundle: no Deno needed, no type check.
+	// Esbuild bundles with esbuild (esbuild.go) instead of deno bundle: no Deno needed; the type check is
+	// Check (typecheck.go).
 	Esbuild bool
+	// Check type-checks before an esbuild build (nil: no check). Paths as the build sees them.
+	Check *TypeCheck
 	// Slots limits concurrent builds: a real build (not a cache hit) holds one element while it runs.
 	// nil = no limit.
 	Slots chan struct{}
@@ -177,7 +180,7 @@ func esbuildBuild(ctx context.Context, o Options, src string) (Artifact, []strin
 	if err := writeCore(coreDir); err != nil {
 		return Artifact{}, nil, err
 	}
-	return esbuildHost(o, src, work, coreDir)
+	return esbuildHost(ctx, o, src, work, coreDir)
 }
 
 func slot(ctx context.Context, o Options) (func(), error) {
@@ -212,7 +215,7 @@ func bundle(ctx context.Context, o Options, src string) (Artifact, error) {
 		return bundleSandbox(ctx, o, src, coreDir)
 	}
 	if o.Esbuild {
-		a, _, err := esbuildHost(o, src, work, coreDir)
+		a, _, err := esbuildHost(ctx, o, src, work, coreDir)
 		return a, err
 	}
 	tmp, err := os.MkdirTemp(work, "b-")

@@ -13,7 +13,9 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/rif223/tsbox/internal/build"
 	"github.com/rif223/tsbox/internal/driver"
+	"github.com/rif223/tsbox/internal/fsutil"
 	"github.com/rif223/tsbox/internal/rtspec"
 )
 
@@ -236,4 +238,47 @@ func runtimeKey(rt string) string {
 		return ""
 	}
 	return "|rt=" + rt
+}
+
+// typeCheck is the type check of the scripts of runtime rt built with drv (typecheck.go in internal/build), and
+// its part of the build cache key: TypeScript version and the hash of the runtime's declarations. The checker
+// comes from the image the build sandbox runs in (gvisor, firecracker: the default image); an image with a
+// runtime list but without one is refused, so a v8/quickjs box is never built unchecked there. The dev driver
+// checks when TSBOX_RUNTIME_SPEC names a checker and warns once otherwise.
+func (e *Engine) typeCheck(drv driver.Driver, rt string) (*build.TypeCheck, string, error) {
+	f, err := e.imageRuntimes(drv, "")
+	if err != nil || f == nil {
+		return nil, "", err // no runtime list: nothing to check against (dev with the host's Deno)
+	}
+	r, err := f.Select(rt)
+	if err != nil {
+		return nil, "", err
+	}
+	if f.TypeScript == nil || r.Types == "" {
+		if drv != nil && drv.Name() == "dev" {
+			e.noCheckWarn.Do(func() {
+				e.cfg.logger.Warn("dev: TSBOX_RUNTIME_SPEC names no type checker (typescript, types): scripts are not type-checked")
+			})
+			return nil, "", nil
+		}
+		return nil, "", fmt.Errorf("the image has no type checker for the runtime %s (typescript and types in %s): "+
+			"rebuild it with the runtimes of this tsbox (make runtimes rootfs, tsbox setup --force --runtimes <dir>)", rt, rtspec.ImagePath)
+	}
+	host := r.Types // the declarations as the host reads them, for the cache key
+	if drv != nil && drv.Name() != "dev" {
+		dir, _, err := e.profileRootFS(drv, "")
+		if err != nil {
+			return nil, "", err
+		}
+		if dir == "" {
+			dir = e.cfg.rootfs
+		}
+		host = filepath.Join(dir, r.Types)
+	}
+	sum, err := fsutil.FileSHA256(host)
+	if err != nil {
+		return nil, "", fmt.Errorf("type declarations of the runtime %s: %w", rt, err)
+	}
+	tc := &build.TypeCheck{TSC: f.TypeScript.TSC, Types: r.Types, Version: f.TypeScript.Version}
+	return tc, " tsc " + tc.Version + " types " + sum[:16], nil
 }

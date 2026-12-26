@@ -212,6 +212,8 @@ type Engine struct {
 	// storeUse: a build holds it for reading from its bundle until its artifact is copied into the box
 	// directory; the cleanup of the artifact store takes it for writing (see pruneStore).
 	storeUse sync.RWMutex
+	// noCheckWarn: the dev driver warns once that its scripts are not type-checked
+	noCheckWarn sync.Once
 }
 
 // New creates an engine. It loads no driver yet: every box names its own (BoxSpec.Driver).
@@ -715,6 +717,11 @@ func (e *Engine) bundle(ctx context.Context, drv driver.Driver, entry string, im
 			o.Runner = sd.RunBuild
 		}
 		o.Toolchain = "esbuild " + build.EsbuildVersion
+		tc, id, err := e.typeCheck(drv, rt)
+		if err != nil {
+			return build.Artifact{}, err
+		}
+		o.Check, o.Toolchain = tc, o.Toolchain+id
 		a, err := build.Bundle(ctx, o, entry)
 		e.pruneStore(o.StoreDir)
 		return a, unreadableHint(err)

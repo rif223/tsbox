@@ -2,6 +2,7 @@ package build
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -186,7 +187,7 @@ func fromFileURL(s string) (string, error) {
 
 // esbuildHost builds on the host (dev driver): import map from coreDir and the SDKs, no root restriction (the
 // dev driver runs scripts on the host anyway). Returns the artifact and the files read (for the build cache).
-func esbuildHost(o Options, src, work, coreDir string) (Artifact, []string, error) {
+func esbuildHost(ctx context.Context, o Options, src, work, coreDir string) (Artifact, []string, error) {
 	tmp, err := os.MkdirTemp(work, "e-")
 	if err != nil {
 		return Artifact{}, nil, err
@@ -205,8 +206,18 @@ func esbuildHost(o Options, src, work, coreDir string) (Artifact, []string, erro
 		imports[name] = FileURL(abs)
 	}
 	entry := filepath.Join(tmp, "entry.ts")
-	if err := os.WriteFile(entry, []byte(entryFor(src, FileURL(src))), 0o600); err != nil {
+	entrySrc := entryFor(src, FileURL(src))
+	if err := os.WriteFile(entry, []byte(entrySrc), 0o600); err != nil {
 		return Artifact{}, nil, err
+	}
+	if o.Check != nil {
+		cfg, err := writeCheck(*o.Check, entrySrc, imports, tmp, tmp)
+		if err != nil {
+			return Artifact{}, nil, err
+		}
+		if err := runCheck(ctx, *o.Check, cfg, filepath.Dir(src), tmp); err != nil {
+			return Artifact{}, nil, err
+		}
 	}
 	out, inputs, err := esbuildBundle(entry, imports, nil)
 	if err != nil {
@@ -230,11 +241,16 @@ func esbuildHost(o Options, src, work, coreDir string) (Artifact, []string, erro
 	return a, inputs, err
 }
 
-// BundleMain is "tsbox __bundle --import-map <file> [--root <dir>]... <entry>" in the build sandbox: the
-// bundle goes to stdout, diagnostics to stderr (exit 1).
+// BundleMain is "tsbox __bundle --import-map <file> [--root <dir>]... [--check <tsconfig> --tsc <tsc>
+// --ts-version <v> --check-cwd <dir>] <entry>" in the build sandbox: the bundle goes to stdout, diagnostics to
+// stderr (exit 1). With --check the script is type-checked first (typecheck.go).
 func BundleMain(args []string) int {
 	fs := flag.NewFlagSet("__bundle", flag.ContinueOnError)
 	imap := fs.String("import-map", "", "import map (JSON, imports: specifier → file: URL)")
+	check := fs.String("check", "", "tsconfig of the type check (written by the host)")
+	tsc := fs.String("tsc", "", "tsc binary of the type check")
+	tsVersion := fs.String("ts-version", "", "TypeScript version (messages)")
+	checkCwd := fs.String("check-cwd", "/", "directory type errors are reported relative to")
 	var roots multiFlag
 	fs.Var(&roots, "root", "directory files may be read from (repeatable)")
 	if err := fs.Parse(args); err != nil || fs.NArg() != 1 || *imap == "" {
@@ -251,6 +267,17 @@ func BundleMain(args []string) int {
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "import map:", err)
 		return 1
+	}
+	if *check != "" {
+		if err := runCheck(context.Background(), TypeCheck{TSC: *tsc, Version: *tsVersion}, *check, *checkCwd, ""); err != nil {
+			var be *Error
+			if errors.As(err, &be) {
+				fmt.Fprint(os.Stderr, be.Output)
+			} else {
+				fmt.Fprintln(os.Stderr, err)
+			}
+			return 1
+		}
 	}
 	out, _, err := esbuildBundle(fs.Arg(0), m.Imports, roots)
 	if err != nil {

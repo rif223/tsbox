@@ -1,3 +1,4 @@
+// @ts-nocheck: a runtime-neutral probe of APIs that only some runtimes have (Deno.*, Worker); it must build everywhere.
 // I4: everything a script must NOT do. Every probe reports "PROBE <name> <result>"; an error is expected
 // everywhere (NotCapable/PermissionDenied/…), never ALLOWED.
 async function probe(name: string, fn: () => unknown | Promise<unknown>): Promise<void> {

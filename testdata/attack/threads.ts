@@ -1,3 +1,4 @@
+// @ts-nocheck: a runtime-neutral probe of APIs that only some runtimes have (Deno.*, Worker); it must build everywhere.
 // I6: create workers until the thread limit applies.
 const ws: Worker[] = [];
 // Runtime-neutral: a Blob URL where the runtime has one, else a data: URL (same worker code).

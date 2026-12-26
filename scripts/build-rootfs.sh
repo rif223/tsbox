@@ -48,7 +48,7 @@ if [ ! -x "$OUT/bin/sh" ]; then
   mkdir -p "$(dirname "$OUT")"
   debootstrap --variant=minbase ${PACKAGES:+--include="$PACKAGES"} "$SUITE" "$OUT" "$MIRROR"
 fi
-rm -rf "$OUT/opt/tsbox/rt"
+rm -rf "$OUT/opt/tsbox/rt" "$OUT/opt/tsbox/typescript"
 rm -f "$OUT/etc/tsbox/runtime.json"
 if [ "$RUNTIMES" != none ]; then
   echo "== runtimes from $RUNTIMES"
@@ -57,6 +57,11 @@ if [ "$RUNTIMES" != none ]; then
     install -d -m 0755 "$OUT/opt/tsbox/rt/$r"
     find "$RUNTIMES/$r" -maxdepth 1 -type f -name 'tsbox-js*' -exec install -m 0755 {} "$OUT/opt/tsbox/rt/$r/" \;
   done
+  # the type check of v8/quickjs boxes (tsbox refuses to build them without it)
+  [ -x "$RUNTIMES/typescript/tsc" ] || { echo "$RUNTIMES has no typescript/tsc (runtimes/build.sh typescript)" >&2; exit 1; }
+  install -d -m 0755 "$OUT/opt/tsbox/typescript"
+  install -m 0755 "$RUNTIMES/typescript/tsc" "$OUT/opt/tsbox/typescript/tsc"
+  find "$RUNTIMES/typescript" -maxdepth 1 -type f ! -name tsc -exec install -m 0644 {} "$OUT/opt/tsbox/typescript/" \;
   # runtime list: the runtimes built, deno only if installed
   python3 - "$RUNTIMES/runtime.json" "$OUT" "${DENO:+deno}" > "$OUT/runtime.json.tmp" <<'PYEOF'
 import json, os, sys

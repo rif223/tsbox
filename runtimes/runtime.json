@@ -4,17 +4,20 @@
     {
       "name": "v8",
       "argv": ["/opt/tsbox/rt/v8/tsbox-js", "--heap-mib", "{heapMiB}", "{artifact}", "{sid}", "{params}"],
-      "calibrate": ["/opt/tsbox/rt/v8/tsbox-js", "--idle-ms", "1500"]
+      "calibrate": ["/opt/tsbox/rt/v8/tsbox-js", "--idle-ms", "1500"],
+      "types": "/opt/tsbox/typescript/v8.d.ts"
     },
     {
       "name": "quickjs",
       "argv": ["/opt/tsbox/rt/quickjs/tsbox-js", "--heap-mib", "{heapMiB}", "{artifact}", "{sid}", "{params}"],
       "calibrate": ["/opt/tsbox/rt/quickjs/tsbox-js", "--idle-ms", "1500"],
-      "missing": ["Intl", "Temporal", "CompressionStream", "DecompressionStream", "Atomics"]
+      "missing": ["Intl", "Temporal", "CompressionStream", "DecompressionStream", "Atomics"],
+      "types": "/opt/tsbox/typescript/quickjs.d.ts"
     },
     {
       "name": "deno",
       "builtin": "deno"
     }
-  ]
+  ],
+  "typescript": { "tsc": "/opt/tsbox/typescript/tsc", "version": "7.1.2" }
 }

@@ -2,10 +2,10 @@
 # Builds the built-in JavaScript runtimes of tsbox (Linux x86_64, as a normal user; needs git, curl, gcc, python3,
 # about 40 GB and 1-2 hours for the first V8 build):
 #
-#   runtimes/build.sh [v8|quickjs|all]        (default: all; make runtimes)
+#   runtimes/build.sh [v8|quickjs|typescript|all]   (default: all; make runtimes)
 #
-#   OUT   result, default <repo>/out/runtimes: v8/tsbox-js, quickjs/tsbox-js + tsbox-js.cwasm, runtime.json,
-#         SHA256SUMS, build-info.txt. scripts/build-rootfs.sh installs it to /opt/tsbox/rt in the box image.
+#   OUT   result, default <repo>/out/runtimes: v8/tsbox-js, quickjs/tsbox-js + tsbox-js.cwasm, typescript/ (tsc,
+#         its lib files and <runtime>.d.ts for the type check), runtime.json, SHA256SUMS, build-info.txt. scripts/build-rootfs.sh installs it to /opt/tsbox/rt in the box image.
 #   WORK  toolchains, sources and caches, default ${XDG_CACHE_HOME:-~/.cache}/tsbox-runtimes
 #
 # Every input is pinned in versions.env (tag plus commit, or download plus SHA-256); Cargo.lock pins the crates.
@@ -128,14 +128,32 @@ build_quickjs() {
     > "$OUT/quickjs/build-info.txt"
 }
 
+build_typescript() {
+  log "typescript: tsc $TS_VERSION and the declarations of the runtimes' globals (runtimes/types)"
+  local tgz=$WORK/dl/typescript-linux-x64-$TS_VERSION.tgz dir=$WORK/typescript-$TS_VERSION
+  fetch "https://registry.npmjs.org/@typescript/typescript-linux-x64/-/typescript-linux-x64-$TS_VERSION.tgz" "$TS_LINUX_X64_SHA256" "$tgz"
+  rm -rf "$dir" && mkdir -p "$dir" && tar -xzf "$tgz" -C "$dir" --no-same-owner
+  "$dir/package/lib/tsc" --version | grep -qx "Version $TS_VERSION" || { echo "typescript: not tsc $TS_VERSION" >&2; exit 1; }
+  grep -q "\"version\": \"$TS_VERSION\"" "$HERE/runtime.json" || { echo "runtime.json: typescript version is not $TS_VERSION" >&2; exit 1; }
+  rm -rf "$OUT/typescript" && install -d "$OUT/typescript"
+  install -m 0755 "$dir/package/lib/tsc" "$OUT/typescript/tsc"
+  install -m 0644 "$dir/package/lib/"*.d.ts "$dir/package/LICENSE" "$dir/package/NOTICE.txt" "$OUT/typescript/"
+  for r in v8 quickjs; do
+    python3 "$HERE/types/gen.py" "$dir/package/lib" "$HERE/types/$r-globals.txt" > "$OUT/typescript/$r.d.ts"
+  done
+  echo "typescript: tsc $TS_VERSION (@typescript/typescript-linux-x64, sha256 $TS_LINUX_X64_SHA256)" > "$OUT/typescript/build-info.txt"
+}
+
 case $WHAT in
   v8) build_v8 ;;
   quickjs) build_quickjs ;;
-  all) build_v8; build_quickjs ;;
-  *) echo "usage: $0 [v8|quickjs|all]" >&2; exit 2 ;;
+  typescript) build_typescript ;;
+  all) build_v8; build_quickjs; build_typescript ;;
+  *) echo "usage: $0 [v8|quickjs|typescript|all]" >&2; exit 2 ;;
 esac
 install -m 0644 "$HERE/runtime.json" "$OUT/runtime.json"
-(cd "$OUT" && find . -type f ! -name SHA256SUMS ! -name build-info.txt ! -path '*/build-info.txt' | sort | xargs sha256sum > SHA256SUMS)
+sums=$(cd "$OUT" && find . -type f ! -name SHA256SUMS ! -name build-info.txt ! -path '*/build-info.txt' | sort | xargs sha256sum)
+echo "$sums" > "$OUT/SHA256SUMS"
 cat "$OUT"/*/build-info.txt > "$OUT/build-info.txt" 2>/dev/null || true
 log "done: $OUT"
 cat "$OUT/SHA256SUMS"

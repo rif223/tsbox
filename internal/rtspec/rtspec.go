@@ -35,12 +35,22 @@ type Runtime struct {
 	Builtin string `json:"builtin,omitempty"`
 	// Missing lists web platform features this runtime does not provide (informational: doctor, error hints).
 	Missing []string `json:"missing,omitempty"`
+	// Types are the declarations of the runtime's globals (runtimes/types): with File.TypeScript the scripts
+	// of the runtime are type-checked against them.
+	Types string `json:"types,omitempty"`
+}
+
+// TypeScript is the type checker of an image: tsc of TypeScript 7 (a static binary, its lib files next to it).
+type TypeScript struct {
+	TSC     string `json:"tsc"`
+	Version string `json:"version"`
 }
 
 // File is the runtime list of an image.
 type File struct {
-	Default  string    `json:"default,omitempty"`
-	Runtimes []Runtime `json:"runtimes"`
+	Default    string      `json:"default,omitempty"`
+	Runtimes   []Runtime   `json:"runtimes"`
+	TypeScript *TypeScript `json:"typescript,omitempty"`
 }
 
 // Load reads a runtime list. A missing file is (nil, nil): the image only has Deno.
@@ -93,6 +103,9 @@ func Parse(path string, b []byte) (*File, error) {
 		case r.Builtin == "" && len(r.Argv) == 0:
 			return nil, fmt.Errorf("%s: runtime %q: argv is empty", path, r.Name)
 		}
+	}
+	if t := f.TypeScript; t != nil && (t.TSC == "" || t.Version == "") {
+		return nil, fmt.Errorf("%s: typescript needs tsc and version", path)
 	}
 	if f.Default == "" {
 		f.Default = f.Runtimes[0].Name
