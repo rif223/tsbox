@@ -412,11 +412,12 @@ func (b *Box) Start(ctx context.Context) error {
 	b.mu.Lock()
 	b.profileHash = phash
 	b.mu.Unlock()
-	baseKey := b.e.baselineKey(b.driver.Name(), phash)
+	baseKey := b.e.baselineKey(b.driver.Name()+runtimeKey(b.spec.Runtime), phash)
 	drv, err := b.driver.Start(ctx, driver.Spec{
 		ID: b.spec.Name, Limits: driver.Limits{MemoryBytes: b.spec.Limits.Memory, CPUCores: cpu, PIDs: b.spec.Limits.PIDs},
 		ArtifactsDir: filepath.Join(b.dir(), "artifacts"), Init: b.e.cfg.init, Deno: b.e.cfg.deno,
 		Stderr: &initLog{b: b}, RootFS: rootfs, OOMScoreAdj: b.e.cfg.oomAdj, BaselineRSS: b.e.baselineRSS(baseKey),
+		Runtime: b.spec.Runtime,
 	})
 	if err != nil {
 		return failStart(err.Error(), err)
@@ -554,6 +555,10 @@ func (b *Box) readLoop(drv driver.Box, gen int, hello chan<- error, baseKey stri
 			var h proto.Hello
 			if f.T != proto.THello || proto.Payload(f, &h) != nil || h.Proto != proto.Version {
 				hello <- fmt.Errorf("invalid hello from tsbox-init (%s)", f.T)
+				break
+			}
+			if rt := b.spec.Runtime; rt != "" && h.Runtime != rt {
+				hello <- fmt.Errorf("tsbox-init runs runtime %q instead of %q", h.Runtime, rt)
 				break
 			}
 			b.e.rememberBaselineRSS(baseKey, h.BaselineRSS)
@@ -1062,7 +1067,7 @@ func (b *Box) Status() BoxStatus {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	st := BoxStatus{
-		Name: b.spec.Name, Driver: b.driver.Name(), Isolated: b.driver.Isolated(), State: b.state,
+		Name: b.spec.Name, Driver: b.driver.Name(), Runtime: b.spec.Runtime, Isolated: b.driver.Isolated(), State: b.state,
 		Error: b.errMsg, Started: b.started, Limits: b.spec.Limits, Labels: b.spec.Labels,
 		SDKs: b.sdkInfo(), DroppedEvents: b.droppedEvents, Expose: b.spec.Expose, Endpoints: b.endpointsLocked(),
 	}

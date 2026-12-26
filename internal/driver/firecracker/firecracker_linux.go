@@ -482,7 +482,7 @@ func (d *Driver) Start(ctx context.Context, spec driver.Spec) (driver.Box, error
 	v, err := d.launch(ctx, vmSpec{
 		id: spec.ID, memory: spec.Limits.MemoryBytes + guestOverhead, vcpus: vcpus(spec.Limits.CPUCores),
 		cpu: spec.Limits.CPUCores, rootfs: img, stderr: spec.Stderr, oomAdj: spec.OOMScoreAdj, initBin: spec.Init,
-		header: fcproto.Header{Mode: fcproto.ModeBox, Hostname: spec.ID, MemoryBytes: spec.Limits.MemoryBytes, PIDs: spec.Limits.PIDs},
+		header: fcproto.Header{Mode: fcproto.ModeBox, Hostname: spec.ID, MemoryBytes: spec.Limits.MemoryBytes, PIDs: spec.Limits.PIDs, Runtime: spec.Runtime},
 		files:  func(tw *tar.Writer) error { return fcproto.AddTree(tw, spec.ArtifactsDir, dirArtifacts) },
 		ports:  []uint32{fcproto.PortChannel, fcproto.PortStats},
 	})

@@ -38,6 +38,10 @@ func daemonCmd(args []string) int {
 	socket := fs.String("socket", "", "path of the socket (default: system or user socket)")
 	group := fs.String("group", "tsbox", "group with access to the system socket (corresponds to the docker group)")
 	allowDev := fs.Bool("allow-dev-driver", false, "system daemon: allow the dev driver (its boxes run as root WITHOUT isolation)")
+	allowRT := fs.String("allow-runtime", os.Getenv("TSBOX_ALLOW_RUNTIME"), "JavaScript runtimes boxes may choose with --runtime, e.g. quickjs,v8 (default: TSBOX_ALLOW_RUNTIME; empty = only the image's default runtime, no choice). The platform is only as strong as the weakest allowed runtime")
+	defaultRT := fs.String("default-runtime", os.Getenv("TSBOX_DEFAULT_RUNTIME"), "runtime of boxes without --runtime (default: TSBOX_DEFAULT_RUNTIME, else the first of --allow-runtime)")
+	var tenantRT multi
+	fs.Var(&tenantRT, "tenant-runtime", "runtimes of a tenant (label --tenant-label): tenant=rt[+rt...], * = tenants without an own rule (repeatable), e.g. --tenant-runtime a=quickjs --tenant-runtime '*=quickjs+v8'")
 	idle := fs.Duration("idle", 0, "exit after this much idle time (0 = never)")
 	auto := fs.Bool("autostarted", false, "started by the CLI (internal)")
 	fcJailer := fs.String("fc-jailer", "", "firecracker: the jailer every VMM runs under (path, 1 = jailer from PATH, 0 = without jailer; default: TSBOX_FC_JAILER, else jailer from PATH if present)")
@@ -116,6 +120,12 @@ func daemonCmd(args []string) int {
 			return 2
 		}
 		cfg.Engine = append(cfg.Engine, tsbox.WithTenantQuotas(*tenantLabel, func(string) tsbox.Quota { return q }))
+	}
+	if opts, err := runtimeOptions(*allowRT, *defaultRT, *tenantLabel, tenantRT); err != nil {
+		fmt.Fprintln(os.Stderr, "tsbox daemon:", err)
+		return 2
+	} else {
+		cfg.Engine = append(cfg.Engine, opts...)
 	}
 	cfg.MetricsAddr = *metricsAddr
 	if *gateway != "" {

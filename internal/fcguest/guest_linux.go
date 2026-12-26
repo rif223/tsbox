@@ -36,6 +36,7 @@ import (
 	"github.com/rif223/tsbox/internal/driver/cgroup"
 	"github.com/rif223/tsbox/internal/fcproto"
 	"github.com/rif223/tsbox/internal/fsutil"
+	"github.com/rif223/tsbox/internal/rtspec"
 )
 
 const (
@@ -103,7 +104,7 @@ func run() error {
 	if h.Mode == fcproto.ModeBuild {
 		return runBuild(h, setup, cg)
 	}
-	return runBox(cg)
+	return runBox(cg, h.Runtime)
 }
 
 // mountBase mounts the pseudo file systems. The rootfs itself stays read-only.
@@ -262,7 +263,10 @@ func boxCgroup(memory int64, pids int) (*os.File, error) {
 }
 
 // runBox starts tsbox-init in the box cgroup with the vsock channel as stdin/stdout and serves the stats.
-func runBox(cg *os.File) error {
+func runBox(cg *os.File, rt string) error {
+	if rt != "" && !rtspec.NamePattern.MatchString(rt) {
+		return fmt.Errorf("invalid runtime name %q", rt)
+	}
 	ch, err := dial(fcproto.PortChannel)
 	if err != nil {
 		return err
@@ -274,6 +278,9 @@ func runBox(cg *os.File) error {
 	}
 	go serveStats(st)
 	cmd := exec.Command(self, "__fcexec", "--caps", "setuid,setgid,kill", "--", self, "__init", "--deno", deno, "--uid-mode")
+	if rt != "" {
+		cmd.Args = append(cmd.Args, "--runtime", rt)
+	}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = ch, ch, os.Stderr
 	cmd.Env = []string{"NO_COLOR=1", envPath}
 	cmd.Dir = "/"

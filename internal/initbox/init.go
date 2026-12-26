@@ -11,7 +11,6 @@ package initbox
 
 import (
 	"bufio"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -26,6 +25,7 @@ import (
 
 	"github.com/rif223/tsbox/internal/fsutil"
 	"github.com/rif223/tsbox/internal/proto"
+	"github.com/rif223/tsbox/internal/rtspec"
 )
 
 // Version of tsbox-init (in hello).
@@ -43,32 +43,33 @@ const (
 // SIDPattern are valid script names (they end up in argv and logs).
 var SIDPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$`)
 
-// RuntimeSpec (rtbench) replaces Deno by another JavaScript runtime. init reads it from --runtime-spec
-// (default /etc/tsbox/runtime.json in the box's rootfs). Placeholders in argv: {artifact}, {sid}, {params}
-// (the element is dropped when there are no parameters), {heapMiB}. See rtbench/CONTRACT.md.
-type RuntimeSpec struct {
-	Name      string   `json:"name"`
-	Argv      []string `json:"argv"`
-	Env       []string `json:"env"`
-	Calibrate []string `json:"calibrate"` // idle process of about 1.5 s for the RSS baseline
-}
+// RuntimeSpec (rtbench) replaces Deno by another JavaScript runtime. init reads the image's runtime list from
+// --runtime-spec (default /etc/tsbox/runtime.json in the box's rootfs, see package rtspec) and picks the one
+// named by --runtime (default: the list's default). Placeholders in argv: {artifact}, {sid}, {params} (the
+// element is dropped when there are no parameters), {heapMiB}. See rtbench/CONTRACT.md.
+type RuntimeSpec = rtspec.Runtime
 
-func loadRuntimeSpec(path string) (*RuntimeSpec, error) {
-	b, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
+// loadRuntimeSpec returns the runtime name of the list in path (nil: no list, the image only has Deno).
+func loadRuntimeSpec(path, name string) (*RuntimeSpec, error) {
+	f, err := rtspec.Load(path)
 	if err != nil {
 		return nil, err
 	}
-	var rs RuntimeSpec
-	if err := json.Unmarshal(b, &rs); err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
+	if f == nil {
+		if name != "" && name != "deno" {
+			return nil, fmt.Errorf("runtime %q requested, but the image has no runtime list (%s)", name, path)
+		}
+		return nil, nil
 	}
-	if len(rs.Argv) == 0 {
-		return nil, fmt.Errorf("%s: argv is empty", path)
+	return f.Select(name)
+}
+
+// runtimeName is the name of the runtime the scripts run with ("deno" without a runtime list).
+func (s *initState) runtimeName() string {
+	if s.rt == nil {
+		return "deno"
 	}
-	return &rs, nil
+	return s.rt.Name
 }
 
 type initState struct {
@@ -90,6 +91,7 @@ func Main(args []string) int {
 	deno := fs.String("deno", "/usr/local/bin/deno", "Deno in the box")
 	uidMode := fs.Bool("uid-mode", false, "start every script with its own UID (needs SETUID/SETGID/KILL)")
 	rtSpec := fs.String("runtime-spec", "/etc/tsbox/runtime.json", "runtime other than Deno (rtbench), used if the file exists")
+	rtName := fs.String("runtime", "", "name of the runtime in the --runtime-spec list (default: the list's default)")
 	baseline := fs.Int64("baseline-rss", 0, "VmRSS of an empty Deno measured by an earlier start (0 = measure now)")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -100,7 +102,7 @@ func Main(args []string) int {
 		return 1
 	}
 	s := &initState{deno: *deno, uidMode: *uidMode, self: self, out: &hostWriter{w: os.Stdout}, procs: map[string]*scriptProc{}}
-	if s.rt, err = loadRuntimeSpec(*rtSpec); err != nil {
+	if s.rt, err = loadRuntimeSpec(*rtSpec, *rtName); err != nil {
 		fmt.Fprintln(os.Stderr, "tsbox-init:", err)
 		return 1
 	}
@@ -112,7 +114,7 @@ func Main(args []string) int {
 		}
 	}
 	s.out.send(&proto.Frame{T: proto.THello, P: proto.Raw(proto.Hello{
-		Proto: proto.Version, Init: Version, UIDMode: s.uidMode, BaselineRSS: s.baseline,
+		Proto: proto.Version, Init: Version, UIDMode: s.uidMode, BaselineRSS: s.baseline, Runtime: s.runtimeName(),
 	})})
 	stopStats := make(chan struct{})
 	go s.pstatsLoop(stopStats)

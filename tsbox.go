@@ -196,6 +196,10 @@ type BoxSpec struct {
 	Profile string `json:"profile,omitempty"`
 	// Driver runs the box: "gvisor", "firecracker" or "dev". Required: there is no default driver.
 	Driver string `json:"driver,omitempty"`
+	// Runtime is the JavaScript runtime of the box's scripts (rtbench prototype), e.g. "v8" or "quickjs": one
+	// of the runtimes the operator allows (tsbox daemon --allow-runtime) and the image contains. "" = the
+	// daemon's default runtime.
+	Runtime string `json:"runtime,omitempty"`
 	// Expose makes the box reachable through the gateway of tsboxd at /<box>/ (@tsbox/serve, which it
 	// activates): its scripts register endpoints with serve(handler) and serve("name", handler). The box
 	// itself keeps no network and gets no port.
@@ -334,6 +338,7 @@ type ScriptStatus struct {
 type BoxStatus struct {
 	Name     string            `json:"name"`
 	Driver   string            `json:"driver"`
+	Runtime  string            `json:"runtime,omitempty"` // JavaScript runtime ("" = image default)
 	Isolated bool              `json:"isolated"`
 	State    BoxState          `json:"state"`
 	Error    string            `json:"error,omitempty"`

@@ -77,6 +77,8 @@ type Spec struct {
 	// BaselineRSS is the VmRSS of an empty Deno that init reported in the hello of an earlier start with the same
 	// rootfs and init (gvisor only; 0 = init measures it, which takes about a second).
 	BaselineRSS int64
+	// Runtime names the JavaScript runtime of the image's runtime list (tsbox-init --runtime; "" = its default).
+	Runtime string
 }
 
 func (s Spec) Validate() error {

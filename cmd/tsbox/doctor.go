@@ -292,6 +292,9 @@ func doctorDaemon(c *checker) {
 				c.warn("driver "+d.Name, "not usable by tsboxd: "+d.Error)
 			}
 		}
+		for _, r := range info.Runtimes {
+			doctorRuntime(c, r)
+		}
 		c.ok("socket", sock+" "+perm)
 		return
 	}

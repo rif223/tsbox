@@ -133,8 +133,11 @@ func newEngine(t testing.TB, opts ...Option) (*Engine, *recorder) {
 		t.Skip("no Deno")
 	}
 	rec := &recorder{}
-	e, err := New(context.Background(), append([]Option{WithDeno(testDeno), WithInit(testInit),
-		WithStateDir(testState), WithLogs(rec.log), WithEvents(rec.ev)}, opts...)...)
+	base := []Option{WithDeno(testDeno), WithInit(testInit), WithStateDir(testState), WithLogs(rec.log), WithEvents(rec.ev)}
+	if rt := os.Getenv("TSBOX_TEST_RUNTIME"); rt != "" { // rtbench multi-runtime: every box gets this runtime
+		base = append(base, WithRuntimes([]string{rt}, rt))
+	}
+	e, err := New(context.Background(), append(base, opts...)...)
 	if err != nil {
 		t.Fatal(err)
 	}

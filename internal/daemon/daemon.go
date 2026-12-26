@@ -178,6 +178,12 @@ func Run(ctx context.Context, cfg Config) error {
 	for _, di := range e.Drivers() {
 		d.log.Info("driver", "name", di.Name, "available", di.Available, "reason", di.Error, "note", di.Note)
 	}
+	for _, ri := range e.Runtimes() {
+		d.log.Info("runtime", "name", ri.Name, "installed", ri.Installed, "allowed", ri.Allowed, "default", ri.Default, "tenants", ri.Tenants)
+		if ri.Allowed && !ri.Installed {
+			d.log.Warn("allowed runtime is not in the default image", "name", ri.Name)
+		}
+	}
 
 	idle := time.NewTicker(time.Second)
 	defer idle.Stop()

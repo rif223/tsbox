@@ -51,6 +51,7 @@ type config struct {
 	stateDir         string
 	driver           string
 	requireIsolation bool
+	rt               runtimeConfig // JavaScript runtime per box (runtime.go)
 	deno             string
 	init             string
 	rootfs           string
@@ -207,6 +208,9 @@ func New(ctx context.Context, opts ...Option) (*Engine, error) {
 	}
 	if os.Getenv("TSBOX_REQUIRE_ISOLATION") == "1" {
 		cfg.requireIsolation = true
+	}
+	if err := validateRuntimeConfig(cfg.rt); err != nil {
+		return nil, err
 	}
 	if cfg.logger == nil {
 		cfg.logger = slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
@@ -511,6 +515,9 @@ func (e *Engine) prepareSpec(spec BoxSpec) (BoxSpec, driver.Driver, map[string]*
 		return spec, nil, nil, nil, err
 	}
 	if err := e.checkProfile(drv, spec.Profile); err != nil {
+		return spec, nil, nil, nil, err
+	}
+	if spec, err = e.resolveRuntime(spec, drv); err != nil {
 		return spec, nil, nil, nil, err
 	}
 	active, imports, err := e.resolveSDKs(spec)

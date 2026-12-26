@@ -1,0 +1,84 @@
+package main
+
+// JavaScript runtime per box (rtbench multi-runtime prototype): daemon options and doctor output.
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/rif223/tsbox"
+)
+
+// splitList splits "a,b" or "a+b" into names (empty elements dropped).
+func splitList(s string) []string {
+	var out []string
+	for _, p := range strings.FieldsFunc(s, func(r rune) bool { return r == ',' || r == '+' || r == ' ' }) {
+		out = append(out, p)
+	}
+	return out
+}
+
+// runtimeOptions turns --allow-runtime, --default-runtime and --tenant-runtime into engine options.
+func runtimeOptions(allow, def, tenantLabel string, tenant []string) ([]tsbox.Option, error) {
+	allowed := splitList(allow)
+	if len(allowed) == 0 {
+		if def != "" || len(tenant) > 0 {
+			return nil, fmt.Errorf("--default-runtime and --tenant-runtime need --allow-runtime")
+		}
+		return nil, nil
+	}
+	if def != "" && !slices.Contains(allowed, def) {
+		return nil, fmt.Errorf("--default-runtime %q is not among --allow-runtime (%s)", def, strings.Join(allowed, ", "))
+	}
+	opts := []tsbox.Option{tsbox.WithRuntimes(allowed, def)}
+	if len(tenant) > 0 {
+		if tenantLabel == "" {
+			return nil, fmt.Errorf("--tenant-runtime needs --tenant-label (and --tenant-quota)")
+		}
+		m := map[string][]string{}
+		for _, t := range tenant {
+			k, v, ok := strings.Cut(t, "=")
+			if !ok || k == "" {
+				return nil, fmt.Errorf("--tenant-runtime %q: expected tenant=rt[+rt...]", t)
+			}
+			if _, dup := m[k]; dup {
+				return nil, fmt.Errorf("--tenant-runtime: tenant %q given twice", k)
+			}
+			m[k] = splitList(v)
+			for _, n := range m[k] {
+				if !slices.Contains(allowed, n) {
+					return nil, fmt.Errorf("--tenant-runtime %s: runtime %q is not among --allow-runtime (%s)", t, n, strings.Join(allowed, ", "))
+				}
+			}
+		}
+		opts = append(opts, tsbox.WithTenantRuntimes(tenantLabel, m))
+	}
+	return opts, nil
+}
+
+// doctorRuntime prints one runtime of the daemon.
+func doctorRuntime(c *checker, r tsbox.RuntimeInfo) {
+	var notes []string
+	if r.Default {
+		notes = append(notes, "default")
+	}
+	if len(r.Tenants) > 0 {
+		notes = append(notes, "tenants "+strings.Join(r.Tenants, ","))
+	}
+	if len(r.Missing) > 0 {
+		notes = append(notes, "without "+strings.Join(r.Missing, ", "))
+	}
+	note := ""
+	if len(notes) > 0 {
+		note = " (" + strings.Join(notes, "; ") + ")"
+	}
+	switch {
+	case r.Allowed && r.Installed:
+		c.ok("runtime "+r.Name, "allowed"+note)
+	case r.Allowed:
+		c.warn("runtime "+r.Name, "allowed, but not in the image"+note)
+	default:
+		c.ok("runtime "+r.Name, "installed, not allowed (tsbox daemon --allow-runtime)"+note)
+	}
+}

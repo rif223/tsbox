@@ -145,7 +145,7 @@ func (d *Daemon) hInfo(w http.ResponseWriter, _ *http.Request) {
 	}
 	writeJSON(w, 200, client.Info{Version: tsbox.Version, API: client.APIVersion, Build: d.build, PID: os.Getpid(),
 		Mode: mode, Autostarted: d.cfg.Autostarted, Idle: idle,
-		Drivers: d.e.Drivers(), StateDir: d.cfg.StateDir, Socket: d.cfg.Socket, Running: d.running(), Boxes: len(d.records()),
+		Drivers: d.e.Drivers(), Runtimes: d.e.Runtimes(), StateDir: d.cfg.StateDir, Socket: d.cfg.Socket, Running: d.running(), Boxes: len(d.records()),
 		Gateway: d.cfg.Gateway})
 }
 

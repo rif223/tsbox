@@ -60,7 +60,7 @@ export class Transport {
     this.#redirectStdout();
     host.onUncaught((kind, err) => {
       host.setExitCode(1);
-      this.log("error", (kind === "rejection" ? "Uncaught (in promise) " : "Uncaught ") + formatError(err));
+      this.log("error", (kind === "rejection" ? "Uncaught (in promise) " : "Uncaught ") + formatError(err) + missingHint(err));
     });
     // Heartbeat: if it stops, the event loop is blocked (watchdog in tsbox-init).
     host.unrefTimer(setInterval(() => this.send({ t: "alive" }), ALIVE_INTERVAL_MS));
@@ -253,3 +253,32 @@ export function formatError(e: unknown): string {
 
 /** The only instance per script process. */
 export const transport: Transport = new Transport();
+
+/**
+ * Web platform features some runtimes lack (rtbench multi-runtime: quickjs has no Intl, Temporal,
+ * CompressionStream/DecompressionStream, Atomics). Feature detection keeps working (the globals stay
+ * undefined); only an uncaught error that comes from using one gets a hint about the box's runtime.
+ */
+const OPTIONAL_FEATURES = ["Intl", "Temporal", "CompressionStream", "DecompressionStream", "Atomics.waitAsync", "Atomics"];
+
+function featureMissing(name: string): boolean {
+  // deno-lint-ignore no-explicit-any
+  const g = globalThis as any;
+  if (name === "Atomics.waitAsync") return typeof g.Atomics?.waitAsync !== "function";
+  return typeof g[name] === "undefined";
+}
+
+/** Hint appended to an uncaught error caused by a feature the runtime does not have ("" otherwise). */
+export function missingHint(e: unknown): string {
+  let text = "";
+  try {
+    text = e instanceof Error ? `${e.name}: ${e.message}\n${e.stack ?? ""}` : String(e);
+  } catch { /* exotic error object */ }
+  for (const name of OPTIONAL_FEATURES) {
+    const short = name.slice(name.lastIndexOf(".") + 1);
+    if (!featureMissing(name) || !text.includes(short)) continue;
+    return `\ntsbox: ${name} is not available in the JavaScript runtime of this box (${host.name}). ` +
+      "Start the box with a runtime that has it (e.g. tsbox run --runtime v8; tsbox doctor lists the runtimes).";
+  }
+  return "";
+}

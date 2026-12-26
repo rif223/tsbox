@@ -113,6 +113,8 @@ type Hello struct {
 	UIDMode bool   `json:"uidMode"` // scripts run with their own UID
 	// BaselineRSS is the VmRSS of an empty Deno process, if the system provides no RssAnon (gVisor).
 	BaselineRSS int64 `json:"baselineRss,omitempty"`
+	// Runtime is the JavaScript runtime init starts the scripts with (rtbench; "deno" without a runtime list).
+	Runtime string `json:"runtime,omitempty"`
 }
 
 // Start is the payload of start.

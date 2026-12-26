@@ -65,6 +65,8 @@ type Header struct {
 	// Box mode: limits of the box cgroup in the guest (all scripts together).
 	MemoryBytes int64 `json:"memoryBytes,omitempty"`
 	PIDs        int   `json:"pids,omitempty"`
+	// Box mode: JavaScript runtime of the image's runtime list (tsbox-init --runtime; "" = its default).
+	Runtime string `json:"runtime,omitempty"`
 	// Build mode: Deno arguments and environment; the process runs as UID/GID 65534 in /tmp.
 	Args []string `json:"args,omitempty"`
 	Env  []string `json:"env,omitempty"`

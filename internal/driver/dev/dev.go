@@ -51,6 +51,9 @@ func (d *Driver) Start(ctx context.Context, spec driver.Spec) (driver.Box, error
 	if rs := os.Getenv("TSBOX_RUNTIME_SPEC"); rs != "" { // rtbench: runtime other than Deno
 		cmd.Args = append(cmd.Args, "--runtime-spec", rs)
 	}
+	if spec.Runtime != "" {
+		cmd.Args = append(cmd.Args, "--runtime", spec.Runtime)
+	}
 	cmd.Dir = spec.ArtifactsDir
 	cmd.Env = minimalEnv()
 	prepare(cmd)
