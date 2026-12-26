@@ -172,7 +172,7 @@ type vmSpec struct {
 	header  fcproto.Header
 	files   func(*tar.Writer) error
 	ports   []uint32 // listeners besides PortSetup
-	// rtbench snapshots: api opens the API socket (template); restore is a snapshot directory to load
+	// snapshots: api opens the API socket (template); restore is a snapshot directory to load
 	// instead of booting (vm.snap, vm.mem are linked into the chroot).
 	api     bool
 	restore string

@@ -29,7 +29,7 @@ type Info struct {
 	// Drivers lists all drivers of this platform and whether boxes can use them. Every box names its own;
 	// there is no default driver.
 	Drivers []tsbox.DriverInfo `json:"drivers,omitempty"`
-	// Runtimes lists the JavaScript runtimes of the image and which ones boxes may choose (rtbench).
+	// Runtimes lists the JavaScript runtimes of the image and which ones boxes may choose.
 	Runtimes []tsbox.RuntimeInfo `json:"runtimes,omitempty"`
 	StateDir string              `json:"stateDir"`
 	Socket   string              `json:"socket"`

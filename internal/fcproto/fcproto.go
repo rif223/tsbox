@@ -42,7 +42,7 @@ const Hello = "tsbox-vsock-1\n"
 const (
 	ModeBox   = "box"
 	ModeBuild = "build"
-	// ModeTemplate (rtbench): the guest prepares a box (runtime in the page cache), answers TemplateReady
+	// ModeTemplate: the guest prepares a box (runtime in the page cache), answers TemplateReady
 	// and waits; the host snapshots the VM. After a restore the guest dials PortSetup again and gets the
 	// header of the real box (ModeBox, with Entropy and Time).
 	ModeTemplate = "template"
@@ -74,7 +74,7 @@ type Header struct {
 	PIDs        int   `json:"pids,omitempty"`
 	// Box mode: JavaScript runtime of the image's runtime list (tsbox-init --runtime; "" = its default).
 	Runtime string `json:"runtime,omitempty"`
-	// Box mode after a restore (rtbench): fresh entropy for the guest kernel's RNG and the host's wall clock
+	// Box mode after a restore: fresh entropy for the guest kernel's RNG and the host's wall clock
 	// (UnixNano); a restored guest otherwise continues with the RNG state and the clock of the snapshot.
 	Entropy []byte `json:"entropy,omitempty"`
 	Time    int64  `json:"time,omitempty"`

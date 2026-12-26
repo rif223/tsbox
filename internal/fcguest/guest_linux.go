@@ -501,7 +501,7 @@ func usageExec() int {
 	return 2
 }
 
-// template (rtbench snapshots): load the runtime into the page cache, report ready and wait. The host
+// template: load the runtime into the page cache, report ready and wait. The host
 // snapshots the VM while this waits; in a restored VM vsock was reset, the read ends and the guest dials the
 // host of the new box for the real header. Nothing of a box has been here yet: /artifacts is empty.
 func template(setup *os.File, h fcproto.Header) (*os.File, fcproto.Header, error) {

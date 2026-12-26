@@ -236,7 +236,7 @@ func run(args []string) int {
 	hStart := fs.Duration("health-start-period", 0, "failed health checks after the start do not count during (default 0)")
 	onUnhealthy := fs.String("on-unhealthy", "", "when unhealthy: none (only report) | restart (end the script; --restart applies)")
 	drv := fs.String("driver", "", "driver of the box (required): gvisor | firecracker | dev (tsbox doctor lists the usable ones)")
-	rtName := fs.String("runtime", "", "JavaScript runtime of the box, e.g. v8 | quickjs (default: the daemon's --default-runtime; tsbox doctor lists them)")
+	rtName := fs.String("runtime", "", "JavaScript runtime of the box, e.g. v8 | quickjs | deno (default: the daemon's --default-runtime; tsbox doctor lists them)")
 	detach := fs.Bool("d", false, "start in the background (tsboxd), print the box name")
 	autoRm := fs.Bool("rm", false, "with -d: remove the box after it ends")
 	rootfs := fs.String("rootfs", "", "not supported: the rootfs is set for tsboxd (TSBOX_ROOTFS or tsbox daemon --rootfs)")

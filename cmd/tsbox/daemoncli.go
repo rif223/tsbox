@@ -38,7 +38,7 @@ func daemonCmd(args []string) int {
 	socket := fs.String("socket", "", "path of the socket (default: system or user socket)")
 	group := fs.String("group", "tsbox", "group with access to the system socket (corresponds to the docker group)")
 	allowDev := fs.Bool("allow-dev-driver", false, "system daemon: allow the dev driver (its boxes run as root WITHOUT isolation)")
-	allowRT := fs.String("allow-runtime", os.Getenv("TSBOX_ALLOW_RUNTIME"), "JavaScript runtimes boxes may choose with --runtime, e.g. quickjs,v8 (default: TSBOX_ALLOW_RUNTIME; empty = only the image's default runtime, no choice). The platform is only as strong as the weakest allowed runtime")
+	allowRT := fs.String("allow-runtime", os.Getenv("TSBOX_ALLOW_RUNTIME"), "JavaScript runtimes boxes may choose with --runtime, e.g. v8,quickjs or v8,quickjs,deno (deno only on images with Deno) (default: TSBOX_ALLOW_RUNTIME; empty = only the image's default runtime, no choice). The platform is only as strong as the weakest allowed runtime")
 	defaultRT := fs.String("default-runtime", os.Getenv("TSBOX_DEFAULT_RUNTIME"), "runtime of boxes without --runtime (default: TSBOX_DEFAULT_RUNTIME, else the first of --allow-runtime)")
 	var tenantRT multi
 	fs.Var(&tenantRT, "tenant-runtime", "runtimes of a tenant (label --tenant-label): tenant=rt[+rt...], * = tenants without an own rule (repeatable), e.g. --tenant-runtime a=quickjs --tenant-runtime '*=quickjs+v8'")

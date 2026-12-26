@@ -1,5 +1,5 @@
 /**
- * Worker-style handlers (rtbench trigger prototype). The build imports the script as a module and passes it
+ * Worker-style handlers . The build imports the script as a module and passes it
  * here: if its default export has `fetch`, `scheduled` or `queue`, tsbox calls them.
  *
  * ```ts

@@ -1,4 +1,4 @@
-// Package rtspec reads the runtime list of a box image (rtbench multi-runtime prototype).
+// Package rtspec reads the runtime list of a box image .
 //
 // /etc/tsbox/runtime.json in the rootfs (or the file of TSBOX_RUNTIME_SPEC for the dev driver) names the
 // JavaScript runtimes the image contains. Two forms are accepted:

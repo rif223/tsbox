@@ -1,6 +1,6 @@
 package tsbox
 
-// JavaScript runtime per box (rtbench multi-runtime prototype). A box names its runtime like its driver
+// JavaScript runtime per box. A box names its runtime like its driver
 // (BoxSpec.Runtime); the operator decides which runtimes boxes may use (WithRuntimes, tsbox daemon
 // --allow-runtime/--default-runtime, per tenant WithTenantRuntimes). The image (rootfs) lists the runtimes
 // it contains in /etc/tsbox/runtime.json (package rtspec); tsbox-init starts the scripts with the chosen one.

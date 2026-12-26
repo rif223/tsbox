@@ -596,7 +596,7 @@ func (d *Daemon) restore(ctx context.Context) {
 		d.mu.Lock()
 		d.recs[r.name] = r
 		d.mu.Unlock()
-		// Boxes with http or triggers (rtbench) come back too: they start on demand and stop when idle.
+		// Boxes with http or triggers come back too: they start on demand and stop when idle.
 		triggered := r.spec.HTTP != nil || r.spec.Triggers != nil
 		if r.desired != "running" || (!restartWanted(r.spec) && !triggered) {
 			continue

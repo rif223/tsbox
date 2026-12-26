@@ -1,6 +1,6 @@
 package firecracker
 
-// Snapshots (rtbench): a template VM boots in fcproto.ModeTemplate (runtime in the page cache, /artifacts
+// Snapshots: a template VM boots in fcproto.ModeTemplate (runtime in the page cache, /artifacts
 // empty, no init, no script) and is paused and written with Firecracker's snapshot API (Full snapshot:
 // vm.snap = device and vCPU state, vm.mem = guest memory). A fast start loads both into a new jailed VMM
 // (MAP_PRIVATE: the restored guest never writes the file) and sends the real box header with fresh entropy

@@ -1,10 +1,10 @@
 /**
- * Runtime abstraction of @tsbox/core (rtbench). Everything the script side needs from the JavaScript runtime
+ * Runtime abstraction of @tsbox/core. Everything the script side needs from the JavaScript runtime
  * goes through `host`. A runtime other than Deno defines `globalThis.__tsboxHost` (an object implementing
  * `TsboxHost`) BEFORE the artifact is evaluated (preload, injected global, snapshot). Without it the Deno
  * implementation below is used, so the unchanged Deno path keeps working.
  *
- * Contract details: rtbench/CONTRACT.md.
+ * Contract details: docs/runtimes.md.
  * @module
  */
 

@@ -1,6 +1,6 @@
 package main
 
-// JavaScript runtime per box (rtbench multi-runtime prototype): daemon options and doctor output.
+// JavaScript runtime per box: daemon options and doctor output.
 
 import (
 	"fmt"
@@ -14,11 +14,7 @@ import (
 
 // splitList splits "a,b" or "a+b" into names (empty elements dropped).
 func splitList(s string) []string {
-	var out []string
-	for _, p := range strings.FieldsFunc(s, func(r rune) bool { return r == ',' || r == '+' || r == ' ' }) {
-		out = append(out, p)
-	}
-	return out
+	return strings.FieldsFunc(s, func(r rune) bool { return r == ',' || r == '+' || r == ' ' })
 }
 
 // runtimeOptions turns --allow-runtime, --default-runtime and --tenant-runtime into engine options.

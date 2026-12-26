@@ -1,6 +1,6 @@
 package tsbox
 
-// WebSockets through the gateway (rtbench prototype): a fetch handler answers an upgrade request with
+// WebSockets through the gateway: a fetch handler answers an upgrade request with
 // Response(null, {status: 101, webSocket: client}); the gateway then speaks RFC 6455 with the client and
 // passes every message as the event "ws" of @tsbox/serve to the script, which sends with the methods
 // wsSend/wsClose. The box keeps no network. Limits: connections per box, tenant and client address,

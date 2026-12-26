@@ -1,4 +1,4 @@
-// Package reseed refreshes the kernel RNG of a restored box (rtbench snapshots).
+// Package reseed refreshes the kernel RNG of a restored box .
 package reseed
 
 import (
@@ -8,8 +8,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// Kernel mixes the host's fresh entropy into the kernel's pool and forces a reseed of its CRNG (rtbench,
-// after a restore). Under Firecracker the guest kernel would otherwise continue with the RNG state of the
+// Kernel mixes the host's fresh entropy into the kernel's pool and forces a reseed of its CRNG
+// (after a restore). Under Firecracker the guest kernel would otherwise continue with the RNG state of the
 // snapshot in every restored box; under gVisor /dev/urandom comes from the host anyway (the write is then
 // ignored). Processes started afterwards (all scripts) get fresh randomness and ASLR.
 func Kernel(entropy []byte) {

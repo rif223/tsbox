@@ -96,7 +96,7 @@ var (
 	// denoNoise are Deno's advice lines that do not apply to tsbox (no --no-check, no deno add, a script
 	// with type errors does not run).
 	denoNoise = regexp.MustCompile(`(?m)^[ \t]*(info: The program failed type-checking, but it still might work correctly\.|hint: Re-run with --no-check to skip type-checking\.|hint: If you want to use a JSR or npm package, try running .*)\r?\n?`)
-	bareHint  = regexp.MustCompile(`Import "([^"]+)" not a dependency|Relative import path "([^"]+)" not prefixed`)
+	bareHint  = regexp.MustCompile(`[Ii]mport "([^"]+)" (?:is )?not a dependency|Relative import path "([^"]+)" not prefixed`)
 )
 
 // Bundle builds src (or takes the artifact from the build cache, cache.go) and puts it into the store.

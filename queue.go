@@ -1,6 +1,6 @@
 package tsbox
 
-// Queues of the trigger prototype: durable per namespace (tenant, project or box) under <state>/queues,
+// Queues of the triggers: durable per namespace (tenant, project or box) under <state>/queues,
 // one file per message, at-least-once delivery to the one consumer box of a queue, retries with
 // exponential backoff, dead letter queue, limits on size, length and rate.
 

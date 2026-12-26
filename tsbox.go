@@ -199,7 +199,7 @@ type BoxSpec struct {
 	Profile string `json:"profile,omitempty"`
 	// Driver runs the box: "gvisor", "firecracker" or "dev". Required: there is no default driver.
 	Driver string `json:"driver,omitempty"`
-	// Runtime is the JavaScript runtime of the box's scripts (rtbench prototype), e.g. "v8" or "quickjs": one
+	// Runtime is the JavaScript runtime of the box's scripts, e.g. "v8" or "quickjs": one
 	// of the runtimes the operator allows (tsbox daemon --allow-runtime) and the image contains. "" = the
 	// daemon's default runtime.
 	Runtime string `json:"runtime,omitempty"`
@@ -365,7 +365,7 @@ type BoxStatus struct {
 	Endpoints []string `json:"endpoints,omitempty"`
 	// Triggers counts cron runs, wakes, idle stops and queue deliveries (boxes with http or triggers).
 	Triggers *TriggerStats `json:"triggers,omitempty"`
-	// FromSnapshot: the last start restored a snapshot (rtbench, snapshot.go) instead of booting.
+	// FromSnapshot: the last start restored a snapshot (snapshot.go) instead of booting.
 	FromSnapshot bool `json:"fromSnapshot,omitempty"`
 }
 

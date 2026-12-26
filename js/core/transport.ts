@@ -255,7 +255,7 @@ export function formatError(e: unknown): string {
 export const transport: Transport = new Transport();
 
 /**
- * Web platform features some runtimes lack (rtbench multi-runtime: quickjs has no Intl, Temporal,
+ * Web platform features some runtimes lack (quickjs has no Intl, Temporal,
  * CompressionStream/DecompressionStream, Atomics). Feature detection keeps working (the globals stay
  * undefined); only an uncaught error that comes from using one gets a hint about the box's runtime.
  */

@@ -448,7 +448,7 @@ func (b *Box) Start(ctx context.Context) error {
 		Stderr: &initLog{b: b}, RootFS: rootfs, OOMScoreAdj: b.e.cfg.oomAdj, BaselineRSS: b.e.baselineRSS(baseKey),
 		Runtime: b.spec.Runtime,
 	}
-	// rtbench: restore a prewarmed snapshot if the driver offers it (snapshot.go); else, or if it fails, cold.
+	// restore a prewarmed snapshot if the driver offers it (snapshot.go); else, or if it fails, cold.
 	snapKey := ""
 	if dir, key, err := b.e.snapshotFor(ctx, b.driver, dspec, phash); err == nil {
 		dspec.Snapshot, snapKey = dir, key

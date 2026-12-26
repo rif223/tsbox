@@ -134,7 +134,7 @@ func newEngine(t testing.TB, opts ...Option) (*Engine, *recorder) {
 	}
 	rec := &recorder{}
 	base := []Option{WithDeno(testDeno), WithInit(testInit), WithStateDir(testState), WithLogs(rec.log), WithEvents(rec.ev)}
-	if rt := os.Getenv("TSBOX_TEST_RUNTIME"); rt != "" { // rtbench multi-runtime: every box gets this runtime
+	if rt := os.Getenv("TSBOX_TEST_RUNTIME"); rt != "" { // every box gets this runtime
 		base = append(base, WithRuntimes([]string{rt}, rt))
 	}
 	e, err := New(context.Background(), append(base, opts...)...)

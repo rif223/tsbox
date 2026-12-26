@@ -1,6 +1,6 @@
 package tsbox
 
-// Triggers in the style of Cloudflare Workers (rtbench prototype): a script exports
+// Triggers in the style of Cloudflare Workers: a script exports
 //
 //	export default { fetch(req) {...}, scheduled(event) {...}, queue(batch) {...} }
 //
