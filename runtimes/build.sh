@@ -65,7 +65,10 @@ build_v8() {
   export PATH=$WORK/bin:$PATH CARGO_TARGET_DIR=$WORK/v8-target V8_FROM_SOURCE=1 NINJA_JOBS=${NINJA_JOBS:-8}
   # bindgen needs a libclang that understands V8's bundled libc++: the one rusty_v8's build fetches itself
   export LIBCLANG_PATH=$src/third_party/llvm-libclang/lib TSBOX_JITLESS=1
-  local args=(--release --locked --no-default-features --features sandbox --config "patch.crates-io.v8.path=\"$src\"")
+  # the build directories do not end up in the binary (panic locations); with the startup snapshot made with
+  # fixed seeds (main.rs) the same sources in the same paths give the same bytes
+  local remap="[\"--remap-path-prefix=$WORK=/work\",\"--remap-path-prefix=$CARGO_HOME=/cargo\",\"--remap-path-prefix=$HERE=/src\"]"
+  local args=(--release --locked --no-default-features --features sandbox --config "patch.crates-io.v8.path=\"$src\"" --config "build.rustflags=$remap")
   # 1. without snapshot, 2. make the startup snapshot (same flags as at run time), 3. with the snapshot embedded
   (cd "$HERE/v8" && unset TSBOX_SNAPSHOT && nice -n 10 cargo build -q "${args[@]}")
   "$CARGO_TARGET_DIR/release/tsbox-js" --make-snapshot "$snap.new" && mv "$snap.new" "$snap"

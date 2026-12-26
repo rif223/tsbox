@@ -789,7 +789,9 @@ fn v8_flags(jitless: bool) -> String {
   //   little for 10k-deep recursion in the jitless interpreter (bigger frames). Overflow -> RangeError.
   // --enable-sharedarraybuffer-per-context without an embedder callback: no SharedArrayBuffer constructor.
   // WebAssembly: the global is deleted in boot.js and code generation is refused by a callback.
-  let mut f = String::from("--single-threaded --enable-sharedarraybuffer-per-context --stack-size=1800");
+  // --rehash-snapshot: the string hash seed comes from V8's built-in snapshot and is the same in every build of
+  //   this V8 (public); rehashing at start gives every isolate its own random seed (no hash flooding).
+  let mut f = String::from("--single-threaded --enable-sharedarraybuffer-per-context --stack-size=1800 --rehash-snapshot");
   if jitless {
     f.push_str(" --jitless");
   }
@@ -1180,7 +1182,10 @@ fn main() {
   let _ = getrandom::fill(&mut seed);
   st(|s| s.clock_secret = u64::from_le_bytes(seed));
 
-  init_v8(o.jitless, &o.extra_flags);
+  // The startup snapshot is made with fixed seeds, so the same sources give the same binary; at run time
+  // --rehash-snapshot and V8's random generator (seeded per process) replace them.
+  let extra = if o.make_snapshot.is_some() { format!("--hash-seed=1 --random-seed=1 {}", o.extra_flags) } else { o.extra_flags.clone() };
+  init_v8(o.jitless, &extra);
   if o.info {
     println!(
       "tsbox-js {} v8 {} sandbox={} jitless={} snapshot={} bytes flags='{}'",
