@@ -66,6 +66,11 @@ versions are the tags `v<version>` (see CONTRIBUTING.md, Releases).
   version 2) and checked with `e2fsck` after building; `e2fsck` is now required next to `mkfs.ext4` and
   `debugfs`.
 - gVisor and Firecracker accept an image without Deno when it has a runtime list.
+- gVisor: the first builds of a daemon run in parallel and all wrote the copy of the tsbox binary for the build
+  sandbox through the same temporary file. A build could fail with `rename …/tsbox.tmp …: no such file or
+  directory` or start an incomplete binary. One build writes it now, the others wait.
+- The build cache of the dev driver never hit when the state directory was behind a symbolic link (macOS) or a
+  short name (Windows).
 - The artifact store and the copies of artifacts in box directories are written crash-safe (temporary file,
   fsync, rename, fsync of the directory). A store entry left empty or partial by a power loss is no longer
   handed out (it made the box fail its integrity check) but replaced; a damaged entry is never copied.

@@ -138,7 +138,7 @@ tsbox run <script.ts> [--mem 128Mi] [--cpu 0.5] [--pids 64] [--start-cpu 0] box
 
 | Exit code | Meaning |
 |---|---|
-| the script's code | regular end (`Deno.exit(n)`; unhandled error ⇒ 1) |
+| the script's code | regular end (`Deno.exit(n)` with the runtime `deno`; unhandled error ⇒ 1) |
 | 137 | limit exceeded: `rss`, `threads`, `heap`, `oom`, `watchdog`, `timeout`; or `unhealthy` (`--on-unhealthy restart`) |
 | 126 | `integrity` (artifact changed) or `protocol` (invalid bytes on stdout) |
 | 125 | error of tsbox or tsboxd (build, start) |

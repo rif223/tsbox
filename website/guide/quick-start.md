@@ -25,7 +25,7 @@ The examples below use `--driver dev` so they work everywhere. Replace it with `
 // hello.ts
 import { script } from "@tsbox/core";
 
-console.log(`Hello from the box! Script: ${script.name}, Deno ${Deno.version.deno}`);
+console.log(`Hello from the box! Script: ${script.name}`);
 ```
 
 ```bash
