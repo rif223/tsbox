@@ -37,12 +37,16 @@ or from `make runtimes`.
 
 ```bash
 # Linux amd64 (other systems: pick the matching archive; Windows: .zip)
-V=0.9.0
+V=0.10.0
 curl -fLO "https://github.com/rif223/tsbox/releases/download/v$V/tsbox_${V}_linux_amd64.tar.gz"
+curl -fLO "https://github.com/rif223/tsbox/releases/download/v$V/tsbox-runtimes_${V}_linux_amd64.tar.gz"
 curl -fLO "https://github.com/rif223/tsbox/releases/download/v$V/SHA256SUMS"
 sha256sum --check --ignore-missing SHA256SUMS
 tar -xzf "tsbox_${V}_linux_amd64.tar.gz"
 sudo install -m 755 "tsbox_${V}_linux_amd64/tsbox" /usr/local/bin/
+# the runtimes v8 and quickjs, where tsbox setup looks for them (not needed on Windows and macOS)
+sudo mkdir -p /usr/local/lib/tsbox/runtimes
+sudo tar -xzf "tsbox-runtimes_${V}_linux_amd64.tar.gz" -C /usr/local/lib/tsbox/runtimes --strip-components=1 --no-same-owner
 ```
 
 **From source** (Go, version from `go.mod`):

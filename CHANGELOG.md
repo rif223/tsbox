@@ -5,12 +5,16 @@ versions are the tags `v<version>` (see CONTRIBUTING.md, Releases).
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-27
+
 ### Upgrading
 
 - **Existing images keep working:** an image without `/etc/tsbox/runtime.json` (every image of earlier
   releases) runs all boxes with Deno, as before. To get the built-in runtimes, rebuild it:
-  `make runtimes rootfs`, or unpack the release archive `tsbox-runtimes_<version>_linux_amd64.tar.gz` to
-  `/usr/local/lib/tsbox/runtimes` and run `sudo tsbox setup --force` (with `--deno` to keep the runtime `deno`).
+  `make runtimes rootfs`, or unpack the release archive `tsbox-runtimes_0.10.0_linux_amd64.tar.gz` to
+  `/usr/local/lib/tsbox/runtimes` ([installation](https://github.com/rif223/tsbox/blob/main/website/guide/installation.md#prebuilt-binaries)) and run
+  `sudo tsbox setup --force --runtimes /usr/local/lib/tsbox/runtimes` (with `--deno` to keep the runtime `deno`).
+  tsboxd is stopped meanwhile and restores its boxes afterwards.
 - **Deno users:** scripts that only use `@tsbox/core`, SDKs and web APIs run unchanged on `v8`. Scripts that use
   `Deno.*`, npm/jsr or remote imports need `--runtime deno`, which the daemon must allow:
   `tsbox daemon --allow-runtime v8,quickjs,deno`. See [docs/runtimes.md](https://github.com/rif223/tsbox/blob/main/docs/runtimes.md#moving-from-deno).
@@ -54,7 +58,7 @@ versions are the tags `v<version>` (see CONTRIBUTING.md, Releases).
 - Deno is optional: tsboxd starts without it; it is needed only for the runtime `deno`, Deno-based SDK
   providers and the dev driver without `TSBOX_RUNTIME_SPEC`. `scripts/build-rootfs.sh` installs the runtimes
   (`RUNTIMES`, checked against `SHA256SUMS`) and Deno only with `DENO=…`; `tsbox setup` got `--runtimes` and
-  `--deno`. A profile is an image with a runtime list or Deno.
+  `--deno`, and rebuilds an existing image with `--force` and one of them. A profile is an image with a runtime list or Deno.
 
 ### Fixed
 
@@ -65,7 +69,9 @@ versions are the tags `v<version>` (see CONTRIBUTING.md, Releases).
   name literally), so every `readdir("/")` in the guest failed with EIO. Images are rebuilt once (layout
   version 2) and checked with `e2fsck` after building; `e2fsck` is now required next to `mkfs.ext4` and
   `debugfs`.
-- gVisor and Firecracker accept an image without Deno when it has a runtime list.
+- `tsbox setup --force --runtimes <dir>` kept an existing image, although the docs said that it rebuilds it.
+- gVisor and Firecracker accept an image without Deno when it has a runtime list, also `tsbox setup` when it
+  prepares an existing image for tsboxd without root.
 - gVisor: the first builds of a daemon run in parallel and all wrote the copy of the tsbox binary for the build
   sandbox through the same temporary file. A build could fail with `rename …/tsbox.tmp …: no such file or
   directory` or start an incomplete binary. One build writes it now, the others wait.
