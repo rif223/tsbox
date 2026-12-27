@@ -15,6 +15,7 @@ import (
 	"syscall"
 
 	"github.com/rif223/tsbox"
+	"github.com/rif223/tsbox/internal/daemon"
 	"github.com/rif223/tsbox/internal/driver/firecracker"
 	"github.com/rif223/tsbox/internal/driver/gvisor"
 	"github.com/rif223/tsbox/internal/profile"
@@ -284,8 +285,8 @@ func noteUploads() {
 	}
 }
 
-// unreadableBoxes lists the boxes below dir that should run but have a script without uploaded context
-// which readable denies.
+// unreadableBoxes lists the boxes below dir that tsboxd would start on its own but for a script without
+// uploaded context which readable denies.
 func unreadableBoxes(dir string, readable func(string) bool) []string {
 	files, _ := filepath.Glob(filepath.Join(dir, "*", "tsboxd.json"))
 	var out []string
@@ -298,7 +299,7 @@ func unreadableBoxes(dir string, readable func(string) bool) []string {
 			Spec    tsbox.BoxSpec `json:"spec"`
 			Desired string        `json:"desired"`
 		}
-		if json.Unmarshal(b, &p) != nil || p.Desired != "running" {
+		if json.Unmarshal(b, &p) != nil || !daemon.Restores(p.Spec, p.Desired) {
 			continue
 		}
 		if slices.ContainsFunc(p.Spec.Scripts, func(s tsbox.ScriptSpec) bool {

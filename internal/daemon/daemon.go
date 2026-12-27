@@ -590,15 +590,19 @@ func (d *Daemon) remove(ctx context.Context, name string, force bool) error {
 	return nil
 }
 
+// Restores reports whether tsboxd starts a stored box when it starts itself: it should run and has a restart
+// policy. Boxes with http or triggers come back too: they start on demand and stop when idle.
+func Restores(s tsbox.BoxSpec, desired string) bool {
+	return desired == "running" && (restartWanted(s) || s.HTTP != nil || s.Triggers != nil)
+}
+
 // restore loads stored boxes and starts those that should run and have a restart policy.
 func (d *Daemon) restore(ctx context.Context) {
 	for _, r := range d.load() {
 		d.mu.Lock()
 		d.recs[r.name] = r
 		d.mu.Unlock()
-		// Boxes with http or triggers come back too: they start on demand and stop when idle.
-		triggered := r.spec.HTTP != nil || r.spec.Triggers != nil
-		if r.desired != "running" || (!restartWanted(r.spec) && !triggered) {
+		if !Restores(r.spec, r.desired) {
 			continue
 		}
 		d.wg.Add(1)

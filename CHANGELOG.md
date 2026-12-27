@@ -5,6 +5,11 @@ versions are the tags `v<version>` (see CONTRIBUTING.md, Releases).
 
 ## [Unreleased]
 
+### Fixed
+
+- `tsbox setup` also named boxes without a restart policy as "do not run yet", although tsboxd never starts them on
+  its own.
+
 ## [0.10.1] - 2026-12-27
 
 ### Upgrading
