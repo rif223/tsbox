@@ -53,7 +53,7 @@ func TestBaselineRSSReused(t *testing.T) {
 	if err != nil || rootfs == "" {
 		t.Fatalf("profile: %v", err)
 	}
-	if v := e.baselineRSS(e.baselineKey("gvisor", phash)); v <= 0 {
+	if v := e.baselineRSS(e.baselineKey("gvisor"+runtimeKey(os.Getenv("TSBOX_TEST_RUNTIME")), phash)); v <= 0 {
 		t.Fatal("no baseline remembered after the first start")
 	}
 	b, second := start()

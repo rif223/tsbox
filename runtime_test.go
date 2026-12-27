@@ -16,8 +16,9 @@ func TestRuntimeSelection(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("TSBOX_RUNTIME_SPEC", spec)
+	noImage := WithRootFS(t.TempDir()) // not the runtime list of an image installed on this machine
 	mk := func(opts ...Option) *Engine {
-		e, err := New(t.Context(), append([]Option{WithDeno("/bin/true"), WithInit("/bin/true"), WithStateDir(t.TempDir())}, opts...)...)
+		e, err := New(t.Context(), append([]Option{noImage, WithDeno("/bin/true"), WithInit("/bin/true"), WithStateDir(t.TempDir())}, opts...)...)
 		if err != nil {
 			t.Fatal(err)
 		}
