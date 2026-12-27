@@ -19,6 +19,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/rif223/tsbox/internal/fsutil"
@@ -76,11 +77,8 @@ func (r *Registry) writeLock(lock map[string]LockEntry) error {
 	if err := os.MkdirAll(r.root, 0o755); err != nil {
 		return err
 	}
-	tmp := r.lockPath() + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o644); err != nil {
-		return err
-	}
-	return fsutil.Rename(tmp, r.lockPath())
+	removeStale(r.root)
+	return fsutil.WriteFileDurable(r.lockPath(), b, 0o644)
 }
 
 // IsPath recognizes references to a local directory (instead of a name).
@@ -121,7 +119,7 @@ func (r *Registry) Resolve(ref string) (*SDK, error) {
 			if err != nil {
 				return nil, err
 			}
-			return load(dir, "builtin")
+			return loadBuiltin(dir)
 		}
 	}
 	return nil, fmt.Errorf("SDK %q not found. Bundled: %s; install with: tsbox sdk add <path|git-url>",
@@ -144,19 +142,66 @@ func (r *Registry) builtinDir(name string) (string, error) {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	tmp := dir + ".tmp"
-	_ = fsutil.RemoveAll(tmp)
+	// Other processes may unpack the same SDK right now, so everyone copies into a directory of their own and the
+	// first rename wins. The content is the same for all.
+	parent := filepath.Dir(dir)
+	if err := os.MkdirAll(parent, 0o755); err != nil {
+		return "", err
+	}
+	removeStale(parent)
+	tmp, err := os.MkdirTemp(parent, filepath.Base(dir)+".tmp-")
+	if err != nil {
+		return "", err
+	}
+	defer fsutil.RemoveAll(tmp) // gone after a successful rename
+	// MkdirTemp creates 0700; the build sandbox (UID 65534) must be able to read the SDK.
+	if err := os.Chmod(tmp, 0o755); err != nil {
+		return "", err
+	}
 	if err := copyFS(sub, tmp); err != nil {
 		return "", err
 	}
-	if err := fsutil.Rename(tmp, dir); err != nil {
-		if _, serr := os.Stat(dir); serr == nil {
-			_ = fsutil.RemoveAll(tmp)
-			return dir, nil
-		}
+	unpacked := func() bool {
+		_, err := os.Stat(filepath.Join(dir, manifest.FileName))
+		return err == nil
+	}
+	err = os.Rename(tmp, dir)
+	if err != nil && !unpacked() {
+		err = fsutil.Rename(tmp, dir) // retries on Windows
+	}
+	if err != nil && !unpacked() {
 		return "", err
 	}
 	return dir, nil
+}
+
+// staleAge is the age from which a temporary entry counts as left over by an interrupted process. Unpacking
+// takes well under a second; younger entries may belong to a process that is still running.
+const staleAge = time.Hour
+
+// removeStale removes old temporary entries (*.tmp*) directly in dir.
+func removeStale(dir string) {
+	ents, _ := os.ReadDir(dir)
+	for _, e := range ents {
+		if !strings.Contains(e.Name(), ".tmp") {
+			continue
+		}
+		if info, err := e.Info(); err == nil && time.Since(info.ModTime()) > staleAge {
+			_ = fsutil.RemoveAll(filepath.Join(dir, e.Name()))
+		}
+	}
+}
+
+// loadBuiltin is load for a bundled SDK. On Windows, a directory that another process is just renaming into place
+// is visible before it can be opened (sharing violation), so it retries for about 1 s.
+func loadBuiltin(dir string) (*SDK, error) {
+	const sharingViolation = syscall.Errno(32) // ERROR_SHARING_VIOLATION
+	s, err := load(dir, "builtin")
+	for i := 0; i < 50 && runtime.GOOS == "windows" && errors.Is(err, sharingViolation); i++ {
+		time.Sleep(20 * time.Millisecond)
+		s, err = load(dir, "builtin")
+	}
+	return s, err
 }
 
 func load(dir, source string) (*SDK, error) {
