@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"encoding/json"
 	"fmt"
 	"io/fs"
 	"os"
@@ -269,4 +270,42 @@ func daemonUserProblems(rootfs string) (problems []string) {
 		problems = append(problems, "rootfs not readable for tsbox (Firecracker images): "+unreadable)
 	}
 	return problems
+}
+
+// noteUploads names the boxes tsboxd as the user tsbox cannot start again: they are from before 0.9.0, so it
+// reads their scripts by path, and the user has no access to them (e.g. in a home directory).
+func noteUploads() {
+	names := unreadableBoxes(filepath.Join(tsbox.SystemStateDir, "boxes"), func(p string) bool {
+		return exec.Command("runuser", "-u", daemonUser, "--", "test", "-r", p).Run() == nil
+	})
+	if len(names) > 0 {
+		fmt.Printf("\nThese boxes do not run yet: tsboxd runs as the user tsbox now and cannot read their scripts.\n"+
+			"Upload them as the user who owns the scripts (not as root):\n  tsbox start %s\n", strings.Join(names, " "))
+	}
+}
+
+// unreadableBoxes lists the boxes below dir that should run but have a script without uploaded context
+// which readable denies.
+func unreadableBoxes(dir string, readable func(string) bool) []string {
+	files, _ := filepath.Glob(filepath.Join(dir, "*", "tsboxd.json"))
+	var out []string
+	for _, f := range files {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			continue
+		}
+		var p struct {
+			Spec    tsbox.BoxSpec `json:"spec"`
+			Desired string        `json:"desired"`
+		}
+		if json.Unmarshal(b, &p) != nil || p.Desired != "running" {
+			continue
+		}
+		if slices.ContainsFunc(p.Spec.Scripts, func(s tsbox.ScriptSpec) bool {
+			return s.Entry != "" && s.Context == "" && !readable(s.Entry)
+		}) {
+			out = append(out, p.Spec.Name)
+		}
+	}
+	return out
 }

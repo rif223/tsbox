@@ -493,6 +493,9 @@ func setupCmd(args []string) int {
 	if *dry {
 		return 0
 	}
+	if !*noSystemd {
+		noteUploads()
+	}
 	fmt.Println()
 	return doctorCmd(nil)
 }

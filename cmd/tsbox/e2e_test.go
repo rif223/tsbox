@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -845,6 +846,54 @@ func TestRoutesAPI(t *testing.T) {
 	c.ok("stop", "web")
 	if list, err = cl.Routes(ctx); err != nil || len(list.Routes) != 1 || len(list.Routes[0].Endpoints) != 0 {
 		t.Fatalf("stopped box: %+v %v", list, err)
+	}
+}
+
+// TestUpUploadsOldBoxes: a running box from before 0.9.0 (no uploaded context) gets its scripts uploaded by
+// "tsbox up", although its project file is unchanged.
+func TestUpUploadsOldBoxes(t *testing.T) {
+	c := newCLI(t)
+	dir := t.TempDir()
+	src, err := os.ReadFile(filepath.Join(repo, "testdata", "scripts", "service.ts"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(dir, "tsbox.json")
+	proj := fmt.Sprintf(`{"name":"old","boxes":{"a":{"driver":%q,"restart":"always","scripts":{"main":{"entry":"main.ts"}}}}}`, driverName())
+	for name, b := range map[string][]byte{"main.ts": src, "tsbox.json": []byte(proj)} {
+		if err := os.WriteFile(filepath.Join(dir, name), b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c.ok("up", "-d", "-f", file)
+	c.waitState("old-a", tsbox.BoxRunning)
+	c.shutdown()
+	state := filepath.Join(c.state, "boxes", "old-a", "tsboxd.json")
+	b, err := os.ReadFile(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := regexp.MustCompile(`"context": "[0-9a-f]{64}",?`).ReplaceAll(b, nil)
+	old = regexp.MustCompile(`,(\s*})`).ReplaceAll(old, []byte("$1"))
+	if bytes.Equal(old, b) {
+		t.Fatalf("no context in %s", b)
+	}
+	if err := os.WriteFile(state, old, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c.waitState("old-a", tsbox.BoxRunning)
+	if out := c.ok("up", "-d", "-f", file); !strings.Contains(out, "old-a: scripts uploaded") {
+		t.Fatalf("up: %s", out)
+	}
+	c.waitState("old-a", tsbox.BoxRunning)
+	cl := c.client()
+	defer cl.Close()
+	in, err := cl.Inspect(context.Background(), "old-a")
+	if err != nil || in.Spec.Scripts[0].Context == "" {
+		t.Fatalf("no context after up: %+v %v", in, err)
+	}
+	if out := c.ok("up", "-d", "-f", file); !strings.Contains(out, "old-a: up to date") {
+		t.Fatalf("second up: %s", out)
 	}
 }
 
