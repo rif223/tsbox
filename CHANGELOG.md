@@ -5,6 +5,8 @@ versions are the tags `v<version>` (see CONTRIBUTING.md, Releases).
 
 ## [Unreleased]
 
+## [0.10.1] - 2026-12-27
+
 ### Upgrading
 
 - **System installations from before 0.9.0** (tsboxd as root): after `sudo tsbox setup --force`, tsboxd runs as the

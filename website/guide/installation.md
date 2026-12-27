@@ -18,7 +18,7 @@ Static binaries for **Linux, Windows and macOS** (amd64 and arm64) are on the
 ::: code-group
 
 ```bash [Linux / macOS]
-V=0.10.0
+V=0.10.1
 OS=linux        # or: darwin
 ARCH=amd64      # or: arm64
 curl -fLO "https://github.com/rif223/tsbox/releases/download/v$V/tsbox_${V}_${OS}_${ARCH}.tar.gz"
@@ -29,7 +29,7 @@ sudo install -m 755 "tsbox_${V}_${OS}_${ARCH}/tsbox" /usr/local/bin/
 ```
 
 ```powershell [Windows (PowerShell)]
-$V = "0.10.0"
+$V = "0.10.1"
 $Arch = "amd64"   # or: arm64
 Invoke-WebRequest "https://github.com/rif223/tsbox/releases/download/v$V/tsbox_${V}_windows_$Arch.zip" -OutFile tsbox.zip
 Expand-Archive tsbox.zip -DestinationPath "$env:LOCALAPPDATA\Programs\tsbox"
