@@ -4,7 +4,7 @@
 Mantine, Vite) that talks to the tsbox daemon. Run scripts, manage projects, follow logs, watch CPU and RAM,
 schedule jobs and get notified when something breaks – from the browser.
 
-[GitHub: rif223/boxhand](https://github.com/rif223/boxhand) · current version 0.3.0 · needs tsbox 0.9.0
+[GitHub: rif223/boxhand](https://github.com/rif223/boxhand) · current version 0.4.0 · needs tsbox 0.10.1
 
 ```bash
 boxhand            # → http://127.0.0.1:7878
@@ -17,9 +17,9 @@ boxhand            # → http://127.0.0.1:7878
 | **Dashboard** | key figures, environments with CPU/RAM, what needs attention (crashed, unhealthy, degraded), storage, recent activity, upcoming schedules, tag filter |
 | **Logs** | pick several boxes on the left, one shared live console on the right |
 | **Projects** | projects with their boxes as a table or cards: state filter, driver, health, uptime, restarts, live CPU/RAM, multiple selection, log bar |
-| **Box window** | overview with health per script and "Check now", logs, outgoing websites (`http`) and incoming HTTP (gateway path `/<box>/`), limits and health checks, events, inspect, send inbox messages; open and edit the box's files |
+| **Box window** | overview with health per script and "Check now", logs, outgoing websites (`http`) and incoming HTTP (gateway path `/<box>/`), limits, runtime and health checks, events, inspect, send inbox messages; open and edit the box's files |
 | **Project window** | files with a code editor, file history, `up` / `down` |
-| **Run script** | start a single file as a box – with driver, limits, SDKs, health checks, gateway exposure and optional cron schedule |
+| **Run script** | start a single file as a box – with driver, runtime, limits, SDKs, health checks, gateway exposure and optional cron schedule |
 | **Network** | the gateway of tsboxd, the exposed boxes with their endpoints and URLs (copy), and the hosts each box may reach |
 | **Schedules** | start, stop or restart boxes and run `up` / `down` of projects on a cron schedule |
 | **Activity** | daemon events (crashes, OOM, watchdog, …) and Boxhand actions – who triggered what |
@@ -57,7 +57,8 @@ make build                     # builds web/ and embeds it → bin/boxhand
 `make release` cross-compiles static binaries for Linux (amd64, arm64), macOS (arm64) and Windows (amd64).
 
 Boxhand needs the `tsbox` CLI in `PATH` (or `--tsbox`) for `up` / `down`, `doctor` and starting daemons – in the
-same version as the daemon: a system daemon of tsbox 0.9 refuses an older CLI, which sends scripts by path.
+same version as the daemon: a system daemon of tsbox 0.9 refuses an older CLI, which
+sends scripts by path, and choosing a runtime needs a CLI 0.10.
 
 ## Configuration
 
@@ -101,6 +102,10 @@ the top of the sidebar. Every project belongs to one environment; `up` / `down` 
 Every box picks its own [driver](/guide/drivers), so one Linux environment can run `gvisor`, `firecracker` and
 `dev` boxes side by side. The system daemon refuses `dev`; Boxhand offers only the drivers a daemon reports as
 available.
+
+If the daemon allows more than one [JavaScript runtime](/guide/runtimes) (`tsbox daemon --allow-runtime`, tsbox
+0.10+), "Run script" and the limits of a project's box offer the choice; without one the box gets the daemon's
+default. The box window shows the runtime of a box, **Settings → Environments** the runtimes of each daemon.
 
 ## Platforms
 
