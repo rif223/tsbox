@@ -116,6 +116,27 @@ func TestEsbuildHostBundle(t *testing.T) {
 	}
 }
 
+// The store and the script's directory behind a symbolic link (as macOS's temporary directory): the build cache
+// must recognize them.
+func TestEsbuildCacheBehindSymlink(t *testing.T) {
+	real := t.TempDir()
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(real, link); err != nil {
+		t.Skip(err)
+	}
+	if err := os.Mkdir(filepath.Join(real, "src"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFiles(t, filepath.Join(link, "src"), map[string]string{"main.ts": `import "./b.ts";`, "b.ts": `console.log(1);`})
+	o := Options{StoreDir: filepath.Join(link, "store"), Esbuild: true, Toolchain: "esbuild " + EsbuildVersion}
+	for i, cached := range []bool{false, true} {
+		a, err := Bundle(t.Context(), o, filepath.Join(link, "src", "main.ts"))
+		if err != nil || a.Cached != cached {
+			t.Fatalf("build %d: %+v %v", i, a, err)
+		}
+	}
+}
+
 func TestEsbuildHint(t *testing.T) {
 	for msg, want := range map[string]string{
 		`import "@tsbox/kv" is not a dependency (only files ...)`: "--sdk kv",

@@ -137,8 +137,16 @@ func Bundle(ctx context.Context, o Options, src string) (Artifact, error) {
 		if err != nil {
 			return a, err
 		}
+		// inputs are real paths, the directories may lead through symbolic links (macOS: /var) or short names
+		// (Windows: RUNNER~1). Unnoticed, the generated entry counted as an input and nothing was ever cached.
+		known := append([]string{filepath.Join(o.StoreDir, "work")}, roots...)
+		for _, r := range known {
+			if p, err := filepath.EvalSymlinks(r); err == nil {
+				known = append(known, p)
+			}
+		}
 		for _, p := range inputs {
-			if within(p, roots) || strings.HasPrefix(p, filepath.Join(o.StoreDir, "work")) {
+			if within(p, known) {
 				continue
 			}
 			sum, err := fsutil.FileSHA256(p)
