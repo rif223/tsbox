@@ -68,6 +68,7 @@ export default defineConfig({
             { text: "Using SDKs and grants", link: "/guide/sdks-and-grants" },
             { text: "Parameters and secrets", link: "/guide/params-and-secrets" },
             { text: "Editor setup and type checking", link: "/guide/editor-setup" },
+            { text: "JavaScript runtimes", link: "/guide/runtimes" },
           ],
         },
         {
@@ -80,6 +81,8 @@ export default defineConfig({
             { text: "Managing boxes", link: "/guide/managing-boxes" },
             { text: "Projects (tsbox.json)", link: "/guide/projects" },
             { text: "Incoming HTTP (gateway)", link: "/guide/http-gateway" },
+            { text: "Triggers: HTTP, cron, queues", link: "/guide/triggers" },
+            { text: "WebSockets", link: "/guide/websockets" },
             { text: "Messages and events", link: "/guide/messages-and-events" },
           ],
         },
@@ -154,6 +157,7 @@ export default defineConfig({
           items: [
             { text: "Running tsboxd", link: "/operations/daemon" },
             { text: "Rootfs and profiles", link: "/operations/profiles" },
+            { text: "Snapshot starts", link: "/operations/snapshots" },
             { text: "Firecracker", link: "/operations/firecracker" },
             { text: "Gateway in production", link: "/operations/gateway" },
             { text: "Monitoring", link: "/operations/monitoring" },

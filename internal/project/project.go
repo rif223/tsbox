@@ -41,10 +41,14 @@ type Box struct {
 	Storage string            `json:"storage,omitempty"`
 	Profile string            `json:"profile,omitempty"` // rootfs under gVisor (default: default)
 	Driver  string            `json:"driver,omitempty"`  // gvisor | firecracker | dev (required)
+	Runtime string            `json:"runtime,omitempty"` // JavaScript runtime, e.g. v8 | quickjs (default: the daemon's)
 	Labels  map[string]string `json:"labels,omitempty"`
 	Expose  bool              `json:"expose,omitempty"` // reachable through the gateway at /<box>/
-	SDKs    map[string]SDK    `json:"sdks,omitempty"`
-	Scripts map[string]Script `json:"scripts"`
+	// HTTP and Triggers: worker-style handlers (export default { fetch, scheduled, queue }), see docs/triggers.md.
+	HTTP     *tsbox.HTTPSpec    `json:"http,omitempty"`
+	Triggers *tsbox.TriggerSpec `json:"triggers,omitempty"`
+	SDKs     map[string]SDK     `json:"sdks,omitempty"`
+	Scripts  map[string]Script  `json:"scripts"`
 }
 
 // Limits of the box.
@@ -249,7 +253,8 @@ func Parse(raw []byte, dir string) (*Project, error) {
 }
 
 func (b Box) spec(name, dir string) (tsbox.BoxSpec, error) {
-	s := tsbox.BoxSpec{Name: name, Storage: b.Storage, Profile: b.Profile, Driver: b.Driver, Labels: map[string]string{}}
+	s := tsbox.BoxSpec{Name: name, Storage: b.Storage, Profile: b.Profile, Driver: b.Driver, Runtime: b.Runtime, Labels: map[string]string{},
+		HTTP: b.HTTP, Triggers: b.Triggers}
 	switch b.Driver {
 	case "gvisor", "firecracker", "dev":
 	case "":
@@ -475,4 +480,19 @@ func position(raw []byte, off int64) string {
 		}
 	}
 	return fmt.Sprintf("line %d, column %d", line, col)
+}
+
+// SetDefaultRuntime gives every box without "runtime" the runtime (tsbox up --runtime) and recomputes its hash.
+func (p *Project) SetDefaultRuntime(rt string) error {
+	for i := range p.Boxes {
+		if p.Boxes[i].Spec.Runtime == "" {
+			p.Boxes[i].Spec.Runtime = rt
+			h, err := hashSpec(p.Boxes[i].Spec)
+			if err != nil {
+				return err
+			}
+			p.Boxes[i].Hash = h
+		}
+	}
+	return nil
 }

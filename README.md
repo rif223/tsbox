@@ -3,11 +3,15 @@
 [![ci](https://github.com/rif223/tsbox/actions/workflows/ci.yml/badge.svg)](https://github.com/rif223/tsbox/actions/workflows/ci.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-Run TypeScript (Deno) in isolation – like Docker, but for scripts.
+Run TypeScript in isolation – like Docker, but for scripts.
 
 - One gVisor sandbox (or, opt-in, one Firecracker microVM) with hard limits per **box**.
-- Inside it one Deno process per **script**, with its own UID and its own limits.
+- Inside it one process per **script**, with its own UID and its own limits, on a JavaScript runtime the
+  operator allows: built-in `v8` (V8 jitless with the V8 sandbox, default) or `quickjs` (QuickJS-ng in
+  wasmtime), opt-in `deno` ([runtimes](docs/runtimes.md)).
 - The only channel is stdin/stdout (no network, no writable host path).
+- Worker-style triggers: HTTP, cron, queues and WebSockets ([triggers](docs/triggers.md),
+  [WebSockets](docs/websockets.md)); optional snapshot starts for Firecracker ([snapshots](docs/snapshots.md)).
 
 > [!IMPORTANT]
 > **Versions up to 0.7.0 have known vulnerabilities** – update to 0.8.0 or newer:
@@ -23,7 +27,10 @@ Run TypeScript (Deno) in isolation – like Docker, but for scripts.
 
 ## Install
 
-Needs [Deno](https://deno.com) 2.9 (`deno` in `PATH` or `TSBOX_DENO`).
+tsbox bundles scripts itself (esbuild). [Deno](https://deno.com) 2.9 is optional: only for the runtime `deno` and
+for the dev driver without the built-in runtimes (`deno` in `PATH` or `TSBOX_DENO`). The image of the gVisor and
+Firecracker drivers gets the built-in runtimes from the release archive `tsbox-runtimes_<version>_linux_amd64.tar.gz`
+or from `make runtimes`.
 
 **Prebuilt binaries** for Linux, Windows and macOS (amd64, arm64) are on the
 [releases page](https://github.com/rif223/tsbox/releases), with `SHA256SUMS`:
@@ -68,8 +75,8 @@ go build -o tsbox ./cmd/tsbox          # on Linux for gVisor/Firecracker: CGO_EN
 ./tsbox run examples/fetch.ts --driver dev --sdk http --grant http:host=api.github.com
 ```
 
-- **Linux with gVisor** (root, `runsc` in PATH, rootfs with `/usr/local/bin/deno` at `TSBOX_ROOTFS` or
-  `/var/lib/tsbox/rootfs`): isolated. Further rootfs variants (e.g. a different Deno version) are named profiles
+- **Linux with gVisor** (root, `runsc` in PATH, rootfs with the runtimes (`make runtimes rootfs`) at `TSBOX_ROOTFS`
+  or `/var/lib/tsbox/rootfs`): isolated. Further rootfs variants (e.g. one with Deno) are named profiles
   at `/var/lib/tsbox/profiles/<name>` (`TSBOX_PROFILES`; build with `PROFILE=<name> scripts/build-rootfs.sh`),
   selected with `run --profile <name>` or `"profile"` in `tsbox.json`; `tsbox doctor` lists them with their
   fingerprint.
@@ -105,7 +112,7 @@ tsbox emit bot reload '{"force":true}'               # message to the scripts (@
 tsbox health bot                                     # run the health checks now (exit code 1 if one fails)
 tsbox events --since 1h
 tsbox up -d · tsbox down                             # project from tsbox.json (several boxes)
-tsbox doctor                                         # runsc, cgroup v2, rootfs, Deno, daemon, isolation?
+tsbox doctor                                         # runsc, cgroup v2, rootfs, runtimes, daemon, isolation?
 tsbox daemon start · tsbox daemon stop               # start tsboxd in the background / end it
 ```
 
@@ -131,7 +138,7 @@ tsbox run <script.ts> [--mem 128Mi] [--cpu 0.5] [--pids 64] [--start-cpu 0] box
 
 | Exit code | Meaning |
 |---|---|
-| the script's code | regular end (`Deno.exit(n)`; unhandled error ⇒ 1) |
+| the script's code | regular end (`Deno.exit(n)` with the runtime `deno`; unhandled error ⇒ 1) |
 | 137 | limit exceeded: `rss`, `threads`, `heap`, `oom`, `watchdog`, `timeout`; or `unhealthy` (`--on-unhealthy restart`) |
 | 126 | `integrity` (artifact changed) or `protocol` (invalid bytes on stdout) |
 | 125 | error of tsbox or tsboxd (build, start) |

@@ -38,6 +38,10 @@ func daemonCmd(args []string) int {
 	socket := fs.String("socket", "", "path of the socket (default: system or user socket)")
 	group := fs.String("group", "tsbox", "group with access to the system socket (corresponds to the docker group)")
 	allowDev := fs.Bool("allow-dev-driver", false, "system daemon: allow the dev driver (its boxes run as root WITHOUT isolation)")
+	allowRT := fs.String("allow-runtime", os.Getenv("TSBOX_ALLOW_RUNTIME"), "JavaScript runtimes boxes may choose with --runtime, e.g. v8,quickjs or v8,quickjs,deno (deno only on images with Deno) (default: TSBOX_ALLOW_RUNTIME; empty = only the image's default runtime, no choice). The platform is only as strong as the weakest allowed runtime")
+	defaultRT := fs.String("default-runtime", os.Getenv("TSBOX_DEFAULT_RUNTIME"), "runtime of boxes without --runtime (default: TSBOX_DEFAULT_RUNTIME, else the first of --allow-runtime)")
+	var tenantRT multi
+	fs.Var(&tenantRT, "tenant-runtime", "runtimes of a tenant (label --tenant-label): tenant=rt[+rt...], * = tenants without an own rule (repeatable), e.g. --tenant-runtime a=quickjs --tenant-runtime '*=quickjs+v8'")
 	idle := fs.Duration("idle", 0, "exit after this much idle time (0 = never)")
 	auto := fs.Bool("autostarted", false, "started by the CLI (internal)")
 	fcJailer := fs.String("fc-jailer", "", "firecracker: the jailer every VMM runs under (path, 1 = jailer from PATH, 0 = without jailer; default: TSBOX_FC_JAILER, else jailer from PATH if present)")
@@ -49,6 +53,18 @@ func daemonCmd(args []string) int {
 	tenantLabel := fs.String("tenant-label", os.Getenv("TSBOX_TENANT_LABEL"), "label that groups boxes into tenants for --tenant-quota (default: TSBOX_TENANT_LABEL)")
 	tenantQuota := fs.String("tenant-quota", os.Getenv("TSBOX_TENANT_QUOTA"), "quota per tenant, e.g. boxes=10,memory=2Gi,cpu=4,pids=1024 (default: TSBOX_TENANT_QUOTA)")
 	metricsAddr := fs.String("metrics-addr", os.Getenv("TSBOX_METRICS_ADDR"), "also serve GET /metrics (Prometheus, read-only) on this TCP address, e.g. 127.0.0.1:9464 (default: TSBOX_METRICS_ADDR)")
+	httpListen := fs.String("http-listen", "", "same as --gateway: the HTTP address for exposed boxes and tsbox.json \"http\" routes (hosts, path prefixes)")
+	httpTenantRate := fs.String("http-tenant-rate", "", "gateway requests per tenant (label --tenant-label), e.g. 100/s (burst: 2 s worth)")
+	var tenantHosts multi
+	fs.Var(&tenantHosts, "tenant-http-host", "hosts a tenant's boxes may claim: tenant=pattern[+pattern...], * = default rule, e.g. a=*.a.example+a.example (repeatable)")
+	httpMaxConns := fs.Int("http-max-conns", 1024, "open connections of the gateway at most")
+	httpMaxConnsIP := fs.Int("http-max-conns-per-ip", 64, "open connections of the gateway per client address at most")
+	httpHeaderTimeout := fs.Duration("http-header-timeout", 5*time.Second, "time a client has for the request headers (Slowloris)")
+	snapStart := fs.String("snapshot-start", os.Getenv("TSBOX_SNAPSHOT_START"), "start boxes of these drivers from a snapshot of a prewarmed, empty box: firecracker (needs the jailer; docs/snapshots.md; default: TSBOX_SNAPSHOT_START, off)")
+	wsPerIP := fs.Int("ws-max-conns-per-ip", 32, "open WebSockets per client address at most (0 = no limit)")
+	var wsTenant multi
+	fs.Var(&wsTenant, "ws-tenant-conns", "open WebSockets of a tenant at most (its plan): tenant=N, * = default, e.g. *=200 (repeatable)")
+	httpMaxHeader := fs.Int("http-max-header", 16<<10, "bytes of request line and headers at most")
 	gateway := fs.String("gateway", os.Getenv("TSBOX_GATEWAY"), "the one address for incoming HTTP: exposed boxes answer at /<box>/, e.g. 0.0.0.0:8080 (default: TSBOX_GATEWAY; off without it)")
 	usageFor(fs, "daemon [flags] | daemon stop [-f]   (tsboxd: local API for ps, logs, stats, ...)")
 	if _, ok := parsePos(fs, args, 0, 0); !ok {
@@ -117,7 +133,39 @@ func daemonCmd(args []string) int {
 		}
 		cfg.Engine = append(cfg.Engine, tsbox.WithTenantQuotas(*tenantLabel, func(string) tsbox.Quota { return q }))
 	}
+	if opts, err := runtimeOptions(*allowRT, *defaultRT, *tenantLabel, tenantRT); err != nil {
+		fmt.Fprintln(os.Stderr, "tsbox daemon:", err)
+		return 2
+	} else {
+		cfg.Engine = append(cfg.Engine, opts...)
+	}
 	cfg.MetricsAddr = *metricsAddr
+	if *httpListen != "" {
+		*gateway = *httpListen
+	}
+	cfg.GatewayMaxConns, cfg.GatewayMaxConnsPerIP, cfg.GatewayHeaderTimeout, cfg.GatewayMaxHeader = *httpMaxConns, *httpMaxConnsIP, *httpHeaderTimeout, *httpMaxHeader
+	if *snapStart != "" {
+		for _, d := range strings.Split(*snapStart, ",") {
+			if d != "firecracker" {
+				// gVisor restores were measured barely faster than cold starts (docs/snapshots.md)
+				fmt.Fprintf(os.Stderr, "tsbox daemon: --snapshot-start %q: only firecracker supports snapshot starts\n", d)
+				return 2
+			}
+		}
+		cfg.Engine = append(cfg.Engine, tsbox.WithSnapshotStart(strings.Split(*snapStart, ",")...))
+	}
+	if opts, err := wsOptions(*wsPerIP, *tenantLabel, wsTenant); err != nil {
+		fmt.Fprintln(os.Stderr, "tsbox daemon:", err)
+		return 2
+	} else {
+		cfg.Engine = append(cfg.Engine, opts...)
+	}
+	if opts, err := triggerOptions(*httpTenantRate, *tenantLabel, tenantHosts); err != nil {
+		fmt.Fprintln(os.Stderr, "tsbox daemon:", err)
+		return 2
+	} else {
+		cfg.Engine = append(cfg.Engine, opts...)
+	}
 	if *gateway != "" {
 		if _, _, err := net.SplitHostPort(*gateway); err != nil {
 			fmt.Fprintf(os.Stderr, "tsbox daemon: --gateway %q: an address such as 0.0.0.0:8080\n", *gateway)

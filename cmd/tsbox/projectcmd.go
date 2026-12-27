@@ -59,13 +59,20 @@ func upCmd(args []string) int {
 	fs := flag.NewFlagSet("up", flag.ContinueOnError)
 	file := fs.String("f", project.FileName, "project file")
 	detach := fs.Bool("d", false, "in the background (otherwise follow the logs; Ctrl+C stops the boxes)")
-	usageFor(fs, "up [-d] [-f tsbox.json]")
+	rtName := fs.String("runtime", "", "JavaScript runtime for boxes whose tsbox.json names none (\"runtime\"), e.g. v8 | quickjs | deno")
+	usageFor(fs, "up [-d] [-f tsbox.json] [--runtime name]")
 	if _, ok := parsePos(fs, args, 0, 0); !ok {
 		return 2
 	}
 	p, code := loadProject(*file)
 	if p == nil {
 		return code
+	}
+	if *rtName != "" {
+		if err := p.SetDefaultRuntime(*rtName); err != nil {
+			fmt.Fprintln(os.Stderr, "tsbox up:", err)
+			return 1
+		}
 	}
 	return withClient(func(ctx context.Context, c *client.Client) int {
 		info, _ := c.Info(ctx)

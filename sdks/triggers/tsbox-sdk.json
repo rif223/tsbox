@@ -1,0 +1,40 @@
+{
+  "name": "triggers",
+  "version": "0.1.0",
+  "tsbox": "^0.1",
+  "description": "Cron runs and queues for worker-style scripts (export default { scheduled, queue }); activated by tsbox.json \"triggers\"",
+  "provider": { "builtin": "triggers" },
+  "methods": {
+    "done": {
+      "rate": "20/s",
+      "burst": 40,
+      "concurrency": 8,
+      "maxParams": "4Ki",
+      "maxResult": "64",
+      "timeout": "5s",
+      "description": "a cron run ended: {id, ok, error}"
+    },
+    "send": {
+      "rate": "100/s",
+      "burst": 200,
+      "concurrency": 8,
+      "maxParams": "400Ki",
+      "maxResult": "8Ki",
+      "timeout": "10s",
+      "description": "messages to a queue of the produce list: {queue, messages: [{body, delaySeconds}]} (at most 100, 128 KiB each, 256 KiB together)"
+    },
+    "ack": {
+      "rate": "100/s",
+      "burst": 200,
+      "concurrency": 8,
+      "maxParams": "64Ki",
+      "maxResult": "64",
+      "timeout": "10s",
+      "description": "end of a queue batch: {batch, ok, error, acks, retries: [{id, delaySeconds}]}"
+    }
+  },
+  "events": {
+    "scheduled": { "description": "a cron schedule is due: {id, cron, scheduledTime}" },
+    "queue": { "description": "a batch of queue messages: {batch, queue, messages: [{id, body, attempts, timestamp}]}" }
+  }
+}

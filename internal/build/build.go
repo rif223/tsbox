@@ -47,6 +47,11 @@ type Options struct {
 	// no cache.
 	Toolchain string
 	NoCache   bool // bypass the build cache
+	// Esbuild bundles with esbuild (esbuild.go) instead of deno bundle: no Deno needed; the type check is
+	// Check (typecheck.go).
+	Esbuild bool
+	// Check type-checks before an esbuild build (nil: no check). Paths as the build sees them.
+	Check *TypeCheck
 	// Slots limits concurrent builds: a real build (not a cache hit) holds one element while it runs.
 	// nil = no limit.
 	Slots chan struct{}
@@ -55,8 +60,10 @@ type Options struct {
 // Mount is a host directory mounted read-only into the build sandbox.
 type Mount struct{ Host, Box string }
 
-// Invocation is a deno call in the build sandbox (paths as seen by the sandbox).
+// Invocation is a deno call in the build sandbox (paths as seen by the sandbox), or with Tool "tsbox" a call
+// of the tsbox binary itself (tsbox __bundle, esbuild).
 type Invocation struct {
+	Tool   string // "" = deno, "tsbox"
 	Args   []string
 	Mounts []Mount
 }
@@ -92,7 +99,7 @@ var (
 	// denoNoise are Deno's advice lines that do not apply to tsbox (no --no-check, no deno add, a script
 	// with type errors does not run).
 	denoNoise = regexp.MustCompile(`(?m)^[ \t]*(info: The program failed type-checking, but it still might work correctly\.|hint: Re-run with --no-check to skip type-checking\.|hint: If you want to use a JSR or npm package, try running .*)\r?\n?`)
-	bareHint  = regexp.MustCompile(`Import "([^"]+)" not a dependency|Relative import path "([^"]+)" not prefixed`)
+	bareHint  = regexp.MustCompile(`[Ii]mport "([^"]+)" (?:is )?not a dependency|Relative import path "([^"]+)" not prefixed`)
 )
 
 // Bundle builds src (or takes the artifact from the build cache, cache.go) and puts it into the store.
@@ -125,6 +132,32 @@ func Bundle(ctx context.Context, o Options, src string) (Artifact, error) {
 	}
 	// Host: record files outside the hashed directories (including pure type imports) before the build.
 	var extra []input
+	if o.Runner == nil && o.Esbuild {
+		a, inputs, err := esbuildBuild(ctx, o, src)
+		if err != nil {
+			return a, err
+		}
+		// inputs are real paths, the directories may lead through symbolic links (macOS: /var) or short names
+		// (Windows: RUNNER~1). Unnoticed, the generated entry counted as an input and nothing was ever cached.
+		known := append([]string{filepath.Join(o.StoreDir, "work")}, roots...)
+		for _, r := range known {
+			if p, err := filepath.EvalSymlinks(r); err == nil {
+				known = append(known, p)
+			}
+		}
+		for _, p := range inputs {
+			if within(p, known) {
+				continue
+			}
+			sum, err := fsutil.FileSHA256(p)
+			if err != nil {
+				return a, nil // not cached
+			}
+			extra = append(extra, input{sum: sum, path: p})
+		}
+		_ = cachePut(o.StoreDir, key, a.SHA256, extra)
+		return a, nil
+	}
 	if o.Runner == nil {
 		coreDir := filepath.Join(o.StoreDir, "work", coreHash(), "core")
 		if err := writeCore(coreDir); err != nil {
@@ -141,6 +174,33 @@ func Bundle(ctx context.Context, o Options, src string) (Artifact, error) {
 	}
 	_ = cachePut(o.StoreDir, key, a.SHA256, extra)
 	return a, nil
+}
+
+// esbuildBuild is bundle for esbuild on the host, with the files read (build cache).
+func esbuildBuild(ctx context.Context, o Options, src string) (Artifact, []string, error) {
+	release, err := slot(ctx, o)
+	if err != nil {
+		return Artifact{}, nil, err
+	}
+	defer release()
+	work := filepath.Join(o.StoreDir, "work", coreHash())
+	coreDir := filepath.Join(work, "core")
+	if err := writeCore(coreDir); err != nil {
+		return Artifact{}, nil, err
+	}
+	return esbuildHost(ctx, o, src, work, coreDir)
+}
+
+func slot(ctx context.Context, o Options) (func(), error) {
+	if o.Slots == nil {
+		return func() {}, nil
+	}
+	select {
+	case o.Slots <- struct{}{}:
+		return func() { <-o.Slots }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }
 
 func bundle(ctx context.Context, o Options, src string) (Artifact, error) {
@@ -162,6 +222,10 @@ func bundle(ctx context.Context, o Options, src string) (Artifact, error) {
 	if o.Runner != nil {
 		return bundleSandbox(ctx, o, src, coreDir)
 	}
+	if o.Esbuild {
+		a, _, err := esbuildHost(ctx, o, src, work, coreDir)
+		return a, err
+	}
 	tmp, err := os.MkdirTemp(work, "b-")
 	if err != nil {
 		return Artifact{}, err
@@ -175,7 +239,7 @@ func bundle(ctx context.Context, o Options, src string) (Artifact, error) {
 	// The entry path is not in the bundle; in the random directory parallel builds do not collide.
 	entry := filepath.Join(tmp, "entry.ts")
 	// boot first: console, stdout and heartbeat are set up before script code runs.
-	entrySrc := fmt.Sprintf("import \"@tsbox/core/boot\";\nimport %q;\n", FileURL(src))
+	entrySrc := entryFor(src, FileURL(src))
 	if err := os.WriteFile(cfgPath, cfg, 0o600); err != nil {
 		return Artifact{}, err
 	}
@@ -224,43 +288,34 @@ func bundle(ctx context.Context, o Options, src string) (Artifact, error) {
 	return Store(o.StoreDir, b)
 }
 
-// Store puts b into the store content-addressed (atomically, write-protected) and returns the artifact.
+// Store puts b into the store content-addressed (crash-safe, write-protected) and returns the artifact. An
+// existing entry counts only if its content still matches its name: after a power loss it can be empty or
+// partial (written by an older tsbox without fsync), and it is then replaced.
 func Store(dir string, b []byte) (Artifact, error) {
 	sum := sha256.Sum256(b)
 	h := hex.EncodeToString(sum[:])
 	dst := filepath.Join(dir, "sha256", h+".js")
-	if _, err := os.Stat(dst); err == nil {
+	a := Artifact{Path: dst, SHA256: h, Size: int64(len(b))}
+	if got, err := fsutil.FileSHA256(dst); err == nil && got == h {
 		touch(dst)
-		return Artifact{Path: dst, SHA256: h, Size: int64(len(b))}, nil
+		return a, nil
 	}
 	// One writer per process: on Windows renaming onto the read-only file of a parallel build with the
 	// same content fails, and fsutil.Rename would retry for about 4 s.
 	storeMu.Lock()
 	defer storeMu.Unlock()
-	if _, err := os.Stat(dst); err == nil {
-		return Artifact{Path: dst, SHA256: h, Size: int64(len(b))}, nil
+	if got, err := fsutil.FileSHA256(dst); err == nil && got == h {
+		return a, nil
 	}
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		return Artifact{}, err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(dst), ".tmp-*")
-	if err != nil {
-		return Artifact{}, err
-	}
-	_, werr := tmp.Write(b)
-	cerr := tmp.Close()
-	if werr != nil || cerr != nil {
-		os.Remove(tmp.Name())
-		return Artifact{}, fmt.Errorf("writing artifact: %v %v", werr, cerr)
-	}
-	_ = os.Chmod(tmp.Name(), 0o444)
-	if err := fsutil.Rename(tmp.Name(), dst); err != nil {
-		os.Remove(tmp.Name())
-		if _, serr := os.Stat(dst); serr != nil { // a parallel build of the same content is not an error
-			return Artifact{}, err
+	if err := fsutil.WriteFileDurable(dst, b, 0o444); err != nil {
+		if got, serr := fsutil.FileSHA256(dst); serr != nil || got != h { // a parallel build of the same content is not an error
+			return Artifact{}, fmt.Errorf("writing artifact: %w", err)
 		}
 	}
-	return Artifact{Path: dst, SHA256: h, Size: int64(len(b))}, nil
+	return a, nil
 }
 
 // outsideURL finds modules in deno's diagnostics. In the build sandbox the script's directory is /src, so an
@@ -392,11 +447,27 @@ func FileURL(p string) string {
 	return (&url.URL{Scheme: "file", Path: p}).String()
 }
 
+// workerExport finds a default export that may carry worker handlers (fetch, scheduled, queue).
+var workerExport = regexp.MustCompile(`(?m)^\s*export\s+default\b`)
+
+// entryFor is the generated entry: boot first (console, stdout and heartbeat are set up before script code
+// runs), then the script. A script with "export default" is imported as a module whose default export goes
+// to js/core/worker.ts, which is evaluated before the script (WebSocketPair and Response with status 101 are
+// there from the start; only then: a namespace import of a script without exports makes the bundler wrap it
+// as CommonJS).
+func entryFor(src, url string) string {
+	if b, err := os.ReadFile(src); err == nil && workerExport.Match(b) {
+		return fmt.Sprintf("import \"@tsbox/core/boot\";\nimport { attach as __tsboxAttach } from \"@tsbox/core/worker\";\nimport * as __tsboxModule from %q;\n__tsboxAttach(__tsboxModule);\n", url)
+	}
+	return fmt.Sprintf("import \"@tsbox/core/boot\";\nimport %q;\n", url)
+}
+
 // importMap is the import map for builds on the host: @tsbox/core from coreDir and the SDK modules.
 func importMap(o Options, coreDir string) ([]byte, error) {
 	imports := map[string]string{
-		"@tsbox/core":      FileURL(filepath.Join(coreDir, "mod.ts")),
-		"@tsbox/core/boot": FileURL(filepath.Join(coreDir, "boot.ts")),
+		"@tsbox/core":        FileURL(filepath.Join(coreDir, "mod.ts")),
+		"@tsbox/core/boot":   FileURL(filepath.Join(coreDir, "boot.ts")),
+		"@tsbox/core/worker": FileURL(filepath.Join(coreDir, "worker.ts")),
 	}
 	for name, p := range o.Imports {
 		abs, err := filepath.Abs(p)

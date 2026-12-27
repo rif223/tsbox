@@ -15,6 +15,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -35,6 +36,7 @@ import (
 	"github.com/rif223/tsbox/internal/driver"
 	"github.com/rif223/tsbox/internal/driver/cgroup"
 	"github.com/rif223/tsbox/internal/fcproto"
+	"github.com/rif223/tsbox/internal/profile"
 )
 
 const (
@@ -54,7 +56,7 @@ const KVMDevice = "/dev/kvm"
 type Config struct {
 	Firecracker  string // default: firecracker from PATH
 	Kernel       string // guest kernel (uncompressed vmlinux with virtio, vsock, ext4, cgroup v2)
-	RootFS       string // rootfs directory of the profile "default" (with /usr/local/bin/deno)
+	RootFS       string // rootfs directory of the profile "default" (with a runtime list or Deno)
 	StateDir     string // images, VM directories, build cache
 	CgroupParent string // default cgroup.DefaultParent: /tsbox/<hash of StateDir>, below the delegated cgroup without root
 	Jailer       string // as root: the jailer binary; "" = without jailer (jail_linux.go). Without root: ignored, the user-namespace jail is always used
@@ -70,7 +72,7 @@ type Driver struct {
 	userns *userNS // without root: the user-namespace jail (userns_linux.go)
 }
 
-// New checks the prerequisites: /dev/kvm, firecracker, kernel, mkfs.ext4/debugfs, the rootfs and, without
+// New checks the prerequisites: /dev/kvm, firecracker, kernel, mkfs.ext4/debugfs/e2fsck, the rootfs and, without
 // root, a delegated cgroup and what the user-namespace jail needs.
 func New(cfg Config) (*Driver, error) {
 	if cfg.Firecracker == "" {
@@ -110,13 +112,13 @@ func New(cfg Config) (*Driver, error) {
 	if _, err := os.Stat(cfg.Kernel); err != nil {
 		return nil, fmt.Errorf("firecracker: guest kernel: %w", err)
 	}
-	for _, tool := range []string{"mkfs.ext4", "debugfs"} {
+	for _, tool := range []string{"mkfs.ext4", "debugfs", "e2fsck"} {
 		if _, err := exec.LookPath(tool); err != nil {
 			return nil, fmt.Errorf("firecracker: %s not found (package e2fsprogs)", tool)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(cfg.RootFS, "usr/local/bin/deno")); err != nil {
-		return nil, fmt.Errorf("firecracker: rootfs %s contains no /usr/local/bin/deno", cfg.RootFS)
+	if !profile.Exists(cfg.RootFS) {
+		return nil, fmt.Errorf("firecracker: rootfs %s has neither a runtime list (/%s) nor /%s", cfg.RootFS, profile.RuntimeList, profile.Deno)
 	}
 	if cfg.Jailer != "" {
 		p, err := exec.LookPath(cfg.Jailer)
@@ -170,6 +172,10 @@ type vmSpec struct {
 	header  fcproto.Header
 	files   func(*tar.Writer) error
 	ports   []uint32 // listeners besides PortSetup
+	// snapshots: api opens the API socket (template); restore is a snapshot directory to load
+	// instead of booting (vm.snap, vm.mem are linked into the chroot).
+	api     bool
+	restore string
 }
 
 // vm is a started microVM.
@@ -236,6 +242,16 @@ func (d *Driver) launch(ctx context.Context, s vmSpec) (*vm, error) {
 		"machine-config": map[string]any{"vcpu_count": s.vcpus, "mem_size_mib": s.memory >> 20, "smt": false},
 		"vsock":          map[string]any{"guest_cid": fcproto.GuestCID, "uds_path": uds},
 	}
+	if s.restore != "" {
+		if j == nil {
+			return nil, errors.New("firecracker: snapshot starts need the jailer")
+		}
+		for _, name := range snapFiles {
+			if err := os.Link(filepath.Join(s.restore, name), filepath.Join(dir, name)); err != nil {
+				return nil, fmt.Errorf("firecracker snapshot: %w", err)
+			}
+		}
+	}
 	b, _ := json.MarshalIndent(cfg, "", "  ")
 	cfgPath := filepath.Join(dir, "vm.json")
 	if err := os.WriteFile(cfgPath, b, 0o600); err != nil {
@@ -249,7 +265,14 @@ func (d *Driver) launch(ctx context.Context, s vmSpec) (*vm, error) {
 		return nil, err
 	}
 	defer cg.Close()
-	bin, args := d.cfg.Firecracker, []string{"--no-api", "--config-file", cfgArg, "--level", "Error", "--id", s.id}
+	fcArgs := []string{"--no-api", "--config-file", cfgArg, "--level", "Error"}
+	switch {
+	case s.restore != "":
+		fcArgs = []string{"--api-sock", "/api.sock", "--level", "Error"}
+	case s.api:
+		fcArgs = []string{"--api-sock", "/api.sock", "--config-file", cfgArg, "--level", "Error"}
+	}
+	bin, args := d.cfg.Firecracker, append(append([]string(nil), fcArgs...), "--id", s.id)
 	switch {
 	case d.userns != nil:
 		// __fcjail sets oom_score_adj, waits for the ID mappings, pivot_roots into the chroot and execs the
@@ -268,7 +291,7 @@ func (d *Driver) launch(ctx context.Context, s vmSpec) (*vm, error) {
 		bin, args = init, append([]string{"__fcjail", strconv.Itoa(s.oomAdj), j.root, kvm, "--", "/firecracker"}, args...)
 	case j != nil:
 		// The jailer passes --id itself; it creates /dev/kvm in the chroot and execs firecracker as j.uid.
-		bin, args = d.cfg.Jailer, d.jailerArgs(s.id, j, []string{"--no-api", "--config-file", cfgArg, "--level", "Error"})
+		bin, args = d.cfg.Jailer, d.jailerArgs(s.id, j, fcArgs)
 	}
 	cmd := exec.Command(bin, args...)
 	if s.oomAdj != 0 && s.initBin != "" && d.userns == nil {
@@ -316,6 +339,13 @@ func (d *Driver) launch(ctx context.Context, s vmSpec) (*vm, error) {
 		v.finish()
 	}()
 	ok = true
+	if s.restore != "" {
+		if err := v.loadSnapshot(ctx); err != nil {
+			v.kill()
+			<-v.done
+			return nil, err
+		}
+	}
 	conn, err := v.accept(ctx, fcproto.PortSetup)
 	if err != nil {
 		v.kill()
@@ -479,12 +509,19 @@ func (d *Driver) Start(ctx context.Context, spec driver.Spec) (driver.Box, error
 	if err != nil {
 		return nil, err
 	}
+	h := fcproto.Header{Mode: fcproto.ModeBox, Hostname: spec.ID, MemoryBytes: spec.Limits.MemoryBytes, PIDs: spec.Limits.PIDs, Runtime: spec.Runtime}
+	if spec.Snapshot != "" {
+		h.Entropy, h.Time = make([]byte, 64), time.Now().UnixNano()
+		if _, err := rand.Read(h.Entropy); err != nil {
+			return nil, err
+		}
+	}
 	v, err := d.launch(ctx, vmSpec{
 		id: spec.ID, memory: spec.Limits.MemoryBytes + guestOverhead, vcpus: vcpus(spec.Limits.CPUCores),
 		cpu: spec.Limits.CPUCores, rootfs: img, stderr: spec.Stderr, oomAdj: spec.OOMScoreAdj, initBin: spec.Init,
-		header: fcproto.Header{Mode: fcproto.ModeBox, Hostname: spec.ID, MemoryBytes: spec.Limits.MemoryBytes, PIDs: spec.Limits.PIDs},
-		files:  func(tw *tar.Writer) error { return fcproto.AddTree(tw, spec.ArtifactsDir, dirArtifacts) },
-		ports:  []uint32{fcproto.PortChannel, fcproto.PortStats},
+		header: h, restore: spec.Snapshot,
+		files: func(tw *tar.Writer) error { return fcproto.AddTree(tw, spec.ArtifactsDir, dirArtifacts) },
+		ports: []uint32{fcproto.PortChannel, fcproto.PortStats},
 	})
 	if err != nil {
 		return nil, err

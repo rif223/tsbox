@@ -3,6 +3,8 @@ package tsbox
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -42,6 +44,7 @@ var boxName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,47}$`)
 
 // Box is a box with its scripts.
 type Box struct {
+	trig   *boxTrig // triggers.go
 	e      *Engine
 	driver driver.Driver // runs this box (spec.Driver)
 	spec   BoxSpec
@@ -71,8 +74,13 @@ type Box struct {
 	imports       map[string]string // import map of the SDK modules for the build
 	droppedEvents uint64
 	checkOnly     bool // build only (Engine.Check), do not create a box directory
-	profileHash   string
-	startCancel   context.CancelFunc // ends a running Start (Stop while the box is starting)
+	// built is closed when Create has built the scripts (nil: nothing to wait for). Create publishes the box
+	// before the build, and triggers find boxes by name, so Start must not run with artifacts not yet built.
+	built        chan struct{}
+	buildErr     error // set before built is closed
+	profileHash  string
+	fromSnapshot bool               // the last start restored a snapshot
+	startCancel  context.CancelFunc // ends a running Start (Stop while the box is starting)
 
 	subMu sync.Mutex
 	subs  map[*logSub]struct{} // readers with Follow
@@ -139,6 +147,9 @@ func normalize(s BoxSpec) (BoxSpec, error) {
 	s.Restart = defaultPolicy(s.Restart)
 	if s.Storage == "" {
 		s.Storage = s.Name
+	}
+	if err := validateTriggers(&s); err != nil {
+		return s, err
 	}
 	if s.Expose {
 		// Exposing a box activates @tsbox/serve, like -p does in Docker for the port.
@@ -259,7 +270,8 @@ func defaultPolicy(p RestartPolicy) RestartPolicy {
 }
 
 func newBox(e *Engine, spec BoxSpec, drv driver.Driver) *Box {
-	b := &Box{e: e, driver: drv, spec: spec, state: BoxCreated, scripts: map[string]*script{}, finished: make(chan struct{})}
+	b := &Box{e: e, driver: drv, spec: spec, state: BoxCreated, scripts: map[string]*script{}, finished: make(chan struct{}),
+		trig: &boxTrig{batches: map[string]*queueBatch{}}}
 	for i, sc := range spec.Scripts {
 		p := spec.Restart
 		if sc.Restart != nil {
@@ -308,7 +320,10 @@ func (b *Box) build(ctx context.Context) error {
 				errs[i] = ctx.Err()
 				return
 			}
-			if errs[i] = b.buildScript(ctx, s, adir); errs[i] != nil {
+			b.e.storeUse.RLock() // the store entry must stay until it is copied (Engine.pruneStore)
+			errs[i] = b.buildScript(ctx, s, adir)
+			b.e.storeUse.RUnlock()
+			if errs[i] != nil {
 				errs[i] = fmt.Errorf("script %q: %w", name, errs[i])
 				cancel()
 			}
@@ -324,12 +339,38 @@ func (b *Box) build(ctx context.Context) error {
 	return first
 }
 
+// copyArtifact copies an artifact of the store into the box directory adir, crash-safe: the copy is what a
+// restore after a power loss starts from. The content must match its SHA-256; a damaged store entry is an
+// error (the next build replaces it, see build.Store), never a damaged copy.
+func copyArtifact(src, sha string, adir string) (string, error) {
+	data, err := os.ReadFile(src)
+	if err != nil {
+		return "", err
+	}
+	if sum := sha256.Sum256(data); hex.EncodeToString(sum[:]) != sha {
+		return "", fmt.Errorf("artifact %s in the store is damaged (power loss?); build again", filepath.Base(src))
+	}
+	dst := filepath.Join(adir, sha+".js")
+	if got, err := fsutil.FileSHA256(dst); err == nil && got == sha {
+		return dst, nil // a parallel script of the same box with the same content
+	}
+	if err := fsutil.WriteFileDurable(dst, data, 0o444); err != nil {
+		if got, serr := fsutil.FileSHA256(dst); serr != nil || got != sha {
+			return "", err
+		}
+	}
+	return dst, nil
+}
+
+// testAfterBundle runs in buildScript between the bundle and the copy of the artifact (tests only).
+var testAfterBundle func(*Engine)
+
 // buildParallel limits parallel builds of one box; Engine.buildSlots limits real builds of all boxes.
 func buildParallel() int { return max(1, min(4, runtime.GOMAXPROCS(0))) }
 
 // buildScript builds one script and copies the artifact into adir. It writes only s.artifact.
 func (b *Box) buildScript(ctx context.Context, s *script, adir string) error {
-	a, err := b.e.bundle(ctx, b.driver, b.e.entryPath(s.spec), b.imports)
+	a, err := b.e.bundle(ctx, b.driver, b.e.entryPath(s.spec), b.imports, b.e.runtimeOf(b.driver, b.spec))
 	if err != nil {
 		return err
 	}
@@ -337,15 +378,12 @@ func (b *Box) buildScript(ctx context.Context, s *script, adir string) error {
 		s.artifact = a
 		return nil
 	}
-	data, err := os.ReadFile(a.Path)
+	if testAfterBundle != nil {
+		testAfterBundle(b.e)
+	}
+	dst, err := copyArtifact(a.Path, a.SHA256, adir)
 	if err != nil {
 		return err
-	}
-	dst := filepath.Join(adir, a.SHA256+".js")
-	if err := os.WriteFile(dst, data, 0o444); err != nil && !os.IsExist(err) {
-		if _, serr := os.Stat(dst); serr != nil {
-			return err
-		}
 	}
 	s.artifact = build.Artifact{Path: dst, SHA256: a.SHA256, Size: a.Size, Cached: a.Cached}
 	return nil
@@ -353,6 +391,16 @@ func (b *Box) buildScript(ctx context.Context, s *script, adir string) error {
 
 // Start starts the box and all scripts. Returns as soon as init has reported in.
 func (b *Box) Start(ctx context.Context) error {
+	if b.built != nil {
+		select {
+		case <-b.built:
+			if b.buildErr != nil {
+				return fmt.Errorf("box %q: build failed: %w", b.spec.Name, b.buildErr)
+			}
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
 	b.e.quotaMu.Lock()
 	if err := b.e.checkQuota(b.spec, true); err != nil {
 		b.e.quotaMu.Unlock()
@@ -412,15 +460,38 @@ func (b *Box) Start(ctx context.Context) error {
 	b.mu.Lock()
 	b.profileHash = phash
 	b.mu.Unlock()
-	baseKey := b.e.baselineKey(b.driver.Name(), phash)
-	drv, err := b.driver.Start(ctx, driver.Spec{
+	baseKey := b.e.baselineKey(b.driver.Name()+runtimeKey(b.spec.Runtime), phash)
+	dspec := driver.Spec{
 		ID: b.spec.Name, Limits: driver.Limits{MemoryBytes: b.spec.Limits.Memory, CPUCores: cpu, PIDs: b.spec.Limits.PIDs},
 		ArtifactsDir: filepath.Join(b.dir(), "artifacts"), Init: b.e.cfg.init, Deno: b.e.cfg.deno,
 		Stderr: &initLog{b: b}, RootFS: rootfs, OOMScoreAdj: b.e.cfg.oomAdj, BaselineRSS: b.e.baselineRSS(baseKey),
-	})
+		Runtime: b.spec.Runtime,
+	}
+	// restore a prewarmed snapshot if the driver offers it (snapshot.go); else, or if it fails, cold.
+	snapKey := ""
+	if dir, key, err := b.e.snapshotFor(ctx, b.driver, dspec, phash); err == nil {
+		dspec.Snapshot, snapKey = dir, key
+	} else if !errors.Is(err, errNoSnapshot) {
+		b.e.cfg.logger.Warn("no snapshot, starting cold", "box", b.spec.Name, "err", err)
+	}
+	// TSBOX_SNAPSHOT_REQUIRE=1 (tests): no cold fallback, so a test really runs on a restored box.
+	require := os.Getenv("TSBOX_SNAPSHOT_REQUIRE") == "1" && b.e.snapshotOn(b.driver.Name())
+	if require && snapKey == "" {
+		err := errors.New("snapshot start required (TSBOX_SNAPSHOT_REQUIRE), but no snapshot")
+		return failStart(err.Error(), err)
+	}
+	drv, err := b.driver.Start(ctx, dspec)
+	if err != nil && snapKey != "" && !require {
+		b.e.snapshotFailed(snapKey, err)
+		dspec.Snapshot, snapKey = "", ""
+		drv, err = b.driver.Start(ctx, dspec)
+	}
 	if err != nil {
 		return failStart(err.Error(), err)
 	}
+	b.mu.Lock()
+	b.fromSnapshot = snapKey != ""
+	b.mu.Unlock()
 	b.mu.Lock()
 	b.drv = drv
 	b.out = make(chan []byte, writeQueue)
@@ -440,6 +511,9 @@ func (b *Box) Start(ctx context.Context) error {
 	}
 	if err != nil {
 		_ = drv.Kill()
+		if snapKey != "" {
+			b.e.snapshotFailed(snapKey, err)
+		}
 		return failStart("Start: "+err.Error(), fmt.Errorf("box %q: %w", b.spec.Name, err))
 	}
 	b.mu.Lock()
@@ -554,6 +628,10 @@ func (b *Box) readLoop(drv driver.Box, gen int, hello chan<- error, baseKey stri
 			var h proto.Hello
 			if f.T != proto.THello || proto.Payload(f, &h) != nil || h.Proto != proto.Version {
 				hello <- fmt.Errorf("invalid hello from tsbox-init (%s)", f.T)
+				break
+			}
+			if rt := b.spec.Runtime; rt != "" && h.Runtime != rt {
+				hello <- fmt.Errorf("tsbox-init runs runtime %q instead of %q", h.Runtime, rt)
 				break
 			}
 			b.e.rememberBaselineRSS(baseKey, h.BaselineRSS)
@@ -1062,9 +1140,16 @@ func (b *Box) Status() BoxStatus {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	st := BoxStatus{
-		Name: b.spec.Name, Driver: b.driver.Name(), Isolated: b.driver.Isolated(), State: b.state,
+		Name: b.spec.Name, Driver: b.driver.Name(), Runtime: b.spec.Runtime, Isolated: b.driver.Isolated(), State: b.state,
 		Error: b.errMsg, Started: b.started, Limits: b.spec.Limits, Labels: b.spec.Labels,
 		SDKs: b.sdkInfo(), DroppedEvents: b.droppedEvents, Expose: b.spec.Expose, Endpoints: b.endpointsLocked(),
+		FromSnapshot: b.fromSnapshot,
+	}
+	if b.spec.hasTriggers() {
+		b.trig.mu.Lock()
+		ts := b.trig.stats
+		b.trig.mu.Unlock()
+		st.Triggers = &ts
 	}
 	st.Profile, st.ProfileHash = b.spec.Profile, b.profileHash
 	if st.Profile == "" {

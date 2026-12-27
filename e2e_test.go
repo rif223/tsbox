@@ -133,8 +133,11 @@ func newEngine(t testing.TB, opts ...Option) (*Engine, *recorder) {
 		t.Skip("no Deno")
 	}
 	rec := &recorder{}
-	e, err := New(context.Background(), append([]Option{WithDeno(testDeno), WithInit(testInit),
-		WithStateDir(testState), WithLogs(rec.log), WithEvents(rec.ev)}, opts...)...)
+	base := []Option{WithDeno(testDeno), WithInit(testInit), WithStateDir(testState), WithLogs(rec.log), WithEvents(rec.ev)}
+	if rt := os.Getenv("TSBOX_TEST_RUNTIME"); rt != "" { // every box gets this runtime
+		base = append(base, WithRuntimes([]string{rt}, rt))
+	}
+	e, err := New(context.Background(), append(base, opts...)...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -254,14 +257,16 @@ func TestEscape(t *testing.T) {
 
 // TestLimits: invariant I6 per script.
 func TestLimits(t *testing.T) {
-	e, _ := newEngine(t)
+	e, rec := newEngine(t)
 	cases := []struct {
 		entry  string
 		limits ScriptLimits
 		box    Limits
 		want   ExitReason
 	}{
-		{"attack/rss.ts", ScriptLimits{RSS: 64 << 20}, Limits{Memory: 512 << 20}, ReasonRSS},
+		// Heap well above the RSS limit: runtimes that count ArrayBuffers against the heap (QuickJS) must still
+		// be stopped by the RSS limit, not by the (stricter) default heap limit of 64 MiB.
+		{"attack/rss.ts", ScriptLimits{RSS: 64 << 20, Heap: 512 << 20}, Limits{Memory: 512 << 20}, ReasonRSS},
 		{"attack/busy.ts", ScriptLimits{Watchdog: 2 * time.Second}, Limits{}, ReasonWatchdog},
 		{"attack/sleep.ts", ScriptLimits{Timeout: 2 * time.Second}, Limits{}, ReasonTimeout},
 		// Watchdog off: shortly before the heap limit the GC blocks the event loop, under load longer than 10 s.
@@ -275,6 +280,10 @@ func TestLimits(t *testing.T) {
 			}
 			spec := one(t, c.entry, func(s *BoxSpec) { s.Limits = c.box; s.Scripts[0].Limits = c.limits })
 			ex := lastExit(t, runToEnd(t, e, spec, 90*time.Second))
+			// rawstdout.ts: a runtime without any raw path to fd 1 (no node:fs) ends normally and says so.
+			if c.want == ReasonProtocol && ex.Reason == ReasonExit && slices.Contains(rec.messages("main"), "RAWSTDOUT no raw write path") {
+				t.Skip("no raw write path to fd 1 in this runtime (not applicable)")
+			}
 			if ex.Reason != c.want {
 				t.Fatalf("reason %s (%+v), expected %s", ex.Reason, ex, c.want)
 			}

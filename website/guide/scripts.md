@@ -57,7 +57,7 @@ release();
 Subscriptions keep a script alive as well: `on(...)`, `inbox.on(...)`, `cron.on(...)` and `serve(...)` all do.
 A `health()` handler does **not**.
 
-The exit code is the one from `Deno.exit(n)`; an unhandled error means exit code `1`.
+The exit code is the one from `Deno.exit(n)` (only with the runtime `deno`); an unhandled error means exit code `1`.
 
 ## Ready
 

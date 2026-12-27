@@ -51,8 +51,10 @@ type config struct {
 	stateDir         string
 	driver           string
 	requireIsolation bool
+	rt               runtimeConfig // JavaScript runtime per box (runtime.go)
 	deno             string
 	init             string
+	denoErr          error // why no Deno was found (cfg.deno empty)
 	rootfs           string
 	profilesDir      string
 	oomAdj           int
@@ -72,6 +74,10 @@ type config struct {
 	logMax           int64
 	kvStore          kvstore.Store
 	quotaLabel       string
+	httpRules        httpRules       // triggers.go
+	wsPerIP          int             // ws.go
+	wsPerTenant      map[string]int  // ws.go
+	snapStart        map[string]bool // snapshot.go
 	quotaFn          func(tenant string) Quota
 }
 
@@ -175,6 +181,12 @@ type Engine struct {
 	boxes   map[string]*Box
 	serve   serveState   // @tsbox/serve: open requests and limits
 	gateway gatewayState // the gateway: counters
+	ws      wsState      // open WebSockets (ws.go)
+	snap    snapState    // snapshot starts (snapshot.go)
+	queues  queueStore   // queue.go
+	trigMu  sync.Mutex
+	trigOff chan struct{}
+	tenants map[string]*bucket // gateway rate per tenant (under trigMu)
 
 	reg       *sdkreg.Registry
 	providers map[string]sdk.Provider
@@ -197,6 +209,11 @@ type Engine struct {
 	quotaMu    sync.Mutex             // serializes quota check and start, so two starts cannot both fit
 	buildSlots map[bool]chan struct{} // real builds at the same time, per isolating (true) or not
 	pruned     atomic.Int64           // UnixNano of the last cleanup of the artifact store
+	// storeUse: a build holds it for reading from its bundle until its artifact is copied into the box
+	// directory; the cleanup of the artifact store takes it for writing (see pruneStore).
+	storeUse sync.RWMutex
+	// noCheckWarn: the dev driver warns once that its scripts are not type-checked
+	noCheckWarn sync.Once
 }
 
 // New creates an engine. It loads no driver yet: every box names its own (BoxSpec.Driver).
@@ -208,6 +225,12 @@ func New(ctx context.Context, opts ...Option) (*Engine, error) {
 	if os.Getenv("TSBOX_REQUIRE_ISOLATION") == "1" {
 		cfg.requireIsolation = true
 	}
+	if v := os.Getenv("TSBOX_SNAPSHOT_START"); v != "" && cfg.snapStart == nil {
+		WithSnapshotStart(strings.Split(v, ",")...)(&cfg)
+	}
+	if err := validateRuntimeConfig(cfg.rt); err != nil {
+		return nil, err
+	}
 	if cfg.logger == nil {
 		cfg.logger = slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
 	}
@@ -218,11 +241,13 @@ func New(ctx context.Context, opts ...Option) (*Engine, error) {
 		return nil, fmt.Errorf("state directory %s: %w", cfg.stateDir, err)
 	}
 	if cfg.deno == "" {
-		d, err := denobin.Find()
-		if err != nil {
-			return nil, err
+		// Deno is optional: boxes with the runtimes v8 and quickjs are bundled with esbuild. Without Deno only the
+		// runtime deno (and deno-based SDK providers) fail, with this error.
+		if d, err := denobin.Find(); err == nil {
+			cfg.deno = d
+		} else {
+			cfg.denoErr = err
 		}
-		cfg.deno = d
 	}
 	if cfg.init == "" {
 		exe, err := os.Executable()
@@ -289,6 +314,10 @@ func New(ctx context.Context, opts ...Option) (*Engine, error) {
 	e.providers["inbox"] = inboxProvider{e}
 	e.providers[serveSDK] = serveProvider{e}
 	e.providers["cron"] = cronprov.New()
+	e.providers[triggersSDK] = triggersProvider{e}
+	e.queues = queueStore{root: filepath.Join(cfg.stateDir, "queues"), kick: make(chan struct{}, 1)}
+	e.trigOff = make(chan struct{})
+	go e.triggerLoop(e.trigOff)
 	for name, p := range cfg.providers {
 		e.providers[name] = p
 	}
@@ -327,8 +356,13 @@ func New(ctx context.Context, opts ...Option) (*Engine, error) {
 
 func selectDriver(cfg config) (driver.Driver, error) {
 	gv := func() (driver.Driver, error) {
-		return gvisor.New(gvisor.Config{Runsc: cfg.runsc, RootFS: cfg.rootfs, StateDir: filepath.Join(cfg.stateDir, "gvisor"),
+		d, err := gvisor.New(gvisor.Config{Runsc: cfg.runsc, RootFS: cfg.rootfs, StateDir: filepath.Join(cfg.stateDir, "gvisor"),
 			Platform: cfg.platform})
+		if err != nil {
+			return nil, err
+		}
+		d.SetInit(cfg.init)
+		return d, nil
 	}
 	switch cfg.driver {
 	case "gvisor":
@@ -485,15 +519,23 @@ func (e *Engine) Create(ctx context.Context, spec BoxSpec) (*Box, error) {
 		e.mu.Unlock()
 		return nil, fmt.Errorf("box %q already exists", spec.Name)
 	}
+	if err := e.checkClaimsLocked(spec); err != nil {
+		e.mu.Unlock()
+		return nil, err
+	}
 	if err := e.boxQuotaLocked(spec); err != nil { // under e.mu: two Creates cannot both take the last slot
 		e.mu.Unlock()
 		return nil, err
 	}
 	b := newBox(e, spec, drv)
 	b.sdks, b.imports = active, imports
+	b.built = make(chan struct{})
 	e.boxes[spec.Name] = b
 	e.mu.Unlock()
-	if err := b.build(ctx); err != nil {
+	err = b.build(ctx)
+	b.buildErr = err
+	close(b.built)
+	if err != nil {
 		e.forget(spec.Name, b)
 		return nil, err
 	}
@@ -511,6 +553,9 @@ func (e *Engine) prepareSpec(spec BoxSpec) (BoxSpec, driver.Driver, map[string]*
 		return spec, nil, nil, nil, err
 	}
 	if err := e.checkProfile(drv, spec.Profile); err != nil {
+		return spec, nil, nil, nil, err
+	}
+	if spec, err = e.resolveRuntime(spec, drv); err != nil {
 		return spec, nil, nil, nil, err
 	}
 	active, imports, err := e.resolveSDKs(spec)
@@ -551,6 +596,14 @@ func (e *Engine) List() []BoxStatus {
 
 // Close stops all boxes and ends the event delivery.
 func (e *Engine) Close(ctx context.Context) error {
+	e.trigMu.Lock()
+	select {
+	case <-e.trigOff:
+	default:
+		close(e.trigOff)
+	}
+	e.trigMu.Unlock()
+	e.wsCloseAll()
 	e.mu.Lock()
 	list := make([]*Box, 0, len(e.boxes))
 	for _, b := range e.boxes {
@@ -653,9 +706,29 @@ func (e *Engine) Check(ctx context.Context, spec BoxSpec) (map[string]string, er
 
 // bundle builds a script with the driver of its box (gvisor/firecracker: in a build sandbox without network,
 // otherwise on the host).
-func (e *Engine) bundle(ctx context.Context, drv driver.Driver, entry string, imports map[string]string) (build.Artifact, error) {
+//
+// Boxes of the runtime deno are bundled with deno bundle (type check included), all others with esbuild
+// (internal/build/esbuild.go): it needs no Deno and keeps Deno out of the platform when it is not allowed.
+func (e *Engine) bundle(ctx context.Context, drv driver.Driver, entry string, imports map[string]string, rt string) (build.Artifact, error) {
 	o := build.Options{Deno: e.cfg.deno, StoreDir: filepath.Join(e.cfg.stateDir, "artifacts"), Imports: imports,
-		NoCache: e.cfg.noBuildCache, Slots: e.buildSlots[drv.Isolated()]}
+		NoCache: e.cfg.noBuildCache, Slots: e.buildSlots[drv.Isolated()], Esbuild: rt != "deno"}
+	if o.Esbuild {
+		if sd, ok := drv.(sandboxBuilder); ok {
+			o.Runner = sd.RunBuild
+		}
+		o.Toolchain = "esbuild " + build.EsbuildVersion
+		tc, id, err := e.typeCheck(drv, rt)
+		if err != nil {
+			return build.Artifact{}, err
+		}
+		o.Check, o.Toolchain = tc, o.Toolchain+id
+		a, err := build.Bundle(ctx, o, entry)
+		e.pruneStore(o.StoreDir)
+		return a, unreadableHint(err)
+	}
+	if e.cfg.deno == "" {
+		return build.Artifact{}, fmt.Errorf("the runtime deno needs Deno on the host: %w", e.cfg.denoErr)
+	}
 	deno := e.cfg.deno
 	// Under gVisor the build runs in its own sandbox without network; dev builds on the host with
 	// --no-remote --no-npm.
@@ -711,15 +784,27 @@ func buildSlots(isolated bool) int {
 	return max(1, min(4, runtime.GOMAXPROCS(0)))
 }
 
-// pruneStore removes unused entries of the artifact store, at most once per hour and engine.
+// pruneStore removes unused entries of the artifact store, at most once per hour and engine. It runs in the
+// background once no build is between its bundle and the copy of its artifact: after a daemon restart all
+// boxes are restored at once, and the cleanup after the first build used to remove an old store entry that
+// another box had just got from the build cache and was about to copy ("open .../sha256/<hash>.js: no such
+// file or directory", the box was not restored).
 func (e *Engine) pruneStore(dir string) {
 	now, last := time.Now().UnixNano(), e.pruned.Load()
 	if now-last < int64(time.Hour) || !e.pruned.CompareAndSwap(last, now) {
 		return
 	}
-	if n := build.Prune(dir, build.PruneAge); n > 0 {
+	go e.prune(dir, build.PruneAge)
+}
+
+func (e *Engine) prune(dir string, maxAge time.Duration) int {
+	e.storeUse.Lock()
+	defer e.storeUse.Unlock()
+	n := build.Prune(dir, maxAge)
+	if n > 0 {
 		e.cfg.logger.Info("artifact store cleaned up", "removed", n)
 	}
+	return n
 }
 
 // sandboxBuilder: drivers that build in a sandbox of their own (gvisor, firecracker) and use profiles.

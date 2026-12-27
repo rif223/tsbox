@@ -22,9 +22,11 @@ T0'  external providers (host processes, installed by the operator)         trus
 T1   box (gVisor, --network=none, --host-uds=none, --overlay2=none, ro rootfs):
      tsbox-init as UID 0 of the sandbox, capabilities only SETUID/SETGID/KILL   considered compromisable
 ═════ pipes per script ═════════════════════════════════════════════════════════════════════
-T2   script: Deno, own UID, no capabilities, no_new_privs, RLIMIT_NPROC, empty environment,
-     --allow-read=<own artifact>, --no-remote --no-npm --no-config --no-lock    untrusted
-TB   build sandbox (gVisor, no network, UID 65534, sources ro, output via stdout)  untrusted
+T2   script: runtime v8 (V8 jitless + V8 sandbox), quickjs (QuickJS-ng in wasmtime) or deno
+     (--allow-read=<own artifact>, --no-remote --no-npm); own UID, no capabilities, no_new_privs,
+     RLIMIT_NPROC, empty environment                                           untrusted
+TB   build sandbox (gVisor or microVM, no network, UID 65534, sources ro, output via stdout;
+     tsbox __bundle (esbuild) or deno bundle)                                  untrusted
 ```
 
 The system daemon of `tsbox setup` runs as the **user tsbox without root**
@@ -40,7 +42,19 @@ root it is Firecracker's jailer whenever that is installed. A VMM escape lands a
 almost empty directory. Everything the guest sends over vsock (frames, stats, build results) is untrusted and
 size-bounded.
 
-The **gateway** (zone T0, inside tsboxd) is the only way in for HTTP. It hands requests to exposed boxes as
+**Runtimes.** T2 is the operator's choice per daemon and tenant (`--allow-runtime`, `--tenant-runtime`;
+[runtimes](/guide/runtimes)). `v8` and `quickjs` expose no file system, network, process, environment, FFI,
+WebAssembly or SharedArrayBuffer to the script; the artifact is read before any script code runs. `v8` runs
+V8 without JIT and with the V8 sandbox, `quickjs` runs an interpreter inside wasmtime (a memory-safety bug of
+the engine stays inside the WebAssembly instance). `deno` is opt-in (`--allow-runtime …,deno`). The platform is
+as strong as the weakest allowed runtime; the driver stays the isolation boundary in every case.
+
+**Snapshot starts** (opt-in, Firecracker only, [snapshots](/operations/snapshots)) restore microVMs from a snapshot of a
+prewarmed box that never ran a script: no data of another box can be in it. Every restore gets fresh entropy
+before any script runs; snapshot files are root-only, hashed and verified.
+
+The **gateway** (zone T0, inside tsboxd) is the only way in for HTTP. WebSocket connections end in the
+gateway too ([WebSockets](/guide/websockets)): the box sees messages as frames, never a socket. It hands requests to exposed boxes as
 frames, drops `Cookie` and – when the serve token was checked – `Authorization`, and lets a box redirect only
 within the gateway's origin.
 

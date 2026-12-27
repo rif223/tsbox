@@ -4,7 +4,8 @@
 
 | | Needed for |
 |---|---|
-| [Deno](https://deno.com) **2.9** | building scripts and the `dev` driver – `deno` in `PATH` or `TSBOX_DENO` |
+| [Deno](https://deno.com) **2.9** (optional) | only the runtime `deno` and the `dev` driver without `TSBOX_RUNTIME_SPEC` – `deno` in `PATH` or `TSBOX_DENO`; scripts of the built-in runtimes `v8` and `quickjs` are bundled by tsbox itself (esbuild) |
+| the built-in runtimes (Linux amd64) | the image of `gvisor` and `firecracker`: the release archive `tsbox-runtimes_<version>_linux_amd64.tar.gz`, or `make runtimes` from source ([runtimes](/guide/runtimes#images-and-building-the-runtimes)) |
 | Linux amd64/arm64 + [gVisor](https://gvisor.dev) (`runsc`) | the `gvisor` driver (isolated) |
 | Linux + `/dev/kvm` + Firecracker | the `firecracker` driver (isolated, opt-in) |
 | Go (version from `go.mod`) | only when building from source |
@@ -72,7 +73,7 @@ tsbox doctor
 
 | What `tsbox setup` does | Linux | Windows | macOS |
 |---|---|---|---|
-| Builds the rootfs (Debian minbase + Deno) at `/var/lib/tsbox/rootfs` | ✅ (`--no-rootfs` to skip) | – | – |
+| Builds the rootfs (Debian minbase + the runtimes v8 and quickjs, with `--deno` also Deno) at `/var/lib/tsbox/rootfs` | ✅ (`--runtimes <dir>`, default `TSBOX_RUNTIMES` or `/usr/local/lib/tsbox/runtimes`; `--no-rootfs` to skip) | – | – |
 | Creates the group `tsbox` | ✅ | – | – |
 | Starts tsboxd permanently | systemd unit (`--no-systemd` to skip) | `HKCU\…\Run` logon entry | LaunchAgent `dev.tsbox.tsboxd` |
 | Firecracker binary, jailer, guest kernel | with `--firecracker` | – | – |
@@ -92,7 +93,7 @@ tsbox version
 tsbox doctor
 ```
 
-`tsbox doctor` reports `runsc`, cgroup v2, the rootfs and its profiles, Deno, KVM, the daemon and – most
+`tsbox doctor` reports `runsc`, cgroup v2, the rootfs and its profiles with their runtimes, Deno, KVM, the daemon and – most
 importantly – **which drivers are usable and why one is missing** (no root, no KVM, WSL2 on Windows on ARM,
 unsupported architecture, …).
 

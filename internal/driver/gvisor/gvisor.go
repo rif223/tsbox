@@ -24,6 +24,8 @@ import (
 
 	"github.com/rif223/tsbox/internal/driver"
 	"github.com/rif223/tsbox/internal/driver/cgroup"
+	"github.com/rif223/tsbox/internal/fsutil"
+	"github.com/rif223/tsbox/internal/profile"
 )
 
 // Paths in the box.
@@ -36,7 +38,7 @@ const (
 // Config of the driver.
 type Config struct {
 	Runsc        string // default: runsc from PATH (sidecars in gvisor-bin/ next to it)
-	RootFS       string // read-only rootfs with /usr/local/bin/deno
+	RootFS       string // read-only rootfs with a runtime list or Deno
 	StateDir     string // bundles, runsc state, copies of tsbox-init
 	CgroupParent string // default cgroup.DefaultParent: /tsbox/<hash of StateDir>, below the delegated cgroup without root
 	// Platform is "systrap" or "kvm". Empty: systrap, or kvm if systrap cannot start a sandbox on this host
@@ -51,7 +53,13 @@ type Config struct {
 type Driver struct {
 	cfg  Config
 	note string // why the platform was chosen, if not the default
+	init string // tsbox binary for builds with esbuild (SetInit)
+
+	initMu sync.Mutex // see installInit
 }
+
+// SetInit sets the tsbox binary the build sandbox runs for esbuild builds (the engine's init binary).
+func (d *Driver) SetInit(p string) { d.init = p }
 
 func New(cfg Config) (*Driver, error) {
 	if cfg.Runsc == "" {
@@ -75,8 +83,8 @@ func New(cfg Config) (*Driver, error) {
 		return nil, fmt.Errorf("gvisor: runsc not found (%w). Install gVisor or use --driver dev (no isolation)", err)
 	}
 	cfg.Runsc = p
-	if _, err := os.Stat(filepath.Join(cfg.RootFS, "usr/local/bin/deno")); err != nil {
-		return nil, fmt.Errorf("gvisor: rootfs %s contains no /usr/local/bin/deno", cfg.RootFS)
+	if !profile.Exists(cfg.RootFS) {
+		return nil, fmt.Errorf("gvisor: rootfs %s has neither a runtime list (/%s) nor /%s", cfg.RootFS, profile.RuntimeList, profile.Deno)
 	}
 	if err := checkMountPoints(cfg.RootFS); err != nil {
 		return nil, err
@@ -313,6 +321,14 @@ func (d *Driver) installInit(src string) (string, error) {
 	if err := requireStatic(src); err != nil {
 		return "", err
 	}
+	// One writer: the first builds of a daemon run in parallel. With a shared "tsbox.tmp" and no lock the
+	// second rename failed ("no such file or directory"), and a sandbox could start a binary that another build
+	// was still writing.
+	d.initMu.Lock()
+	defer d.initMu.Unlock()
+	if _, err := os.Stat(dst); err == nil {
+		return dir, nil
+	}
 	b, err := os.ReadFile(src)
 	if err != nil {
 		return "", err
@@ -323,11 +339,7 @@ func (d *Driver) installInit(src string) (string, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
 	}
-	tmp := dst + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o555); err != nil {
-		return "", err
-	}
-	if err := os.Rename(tmp, dst); err != nil {
+	if err := fsutil.WriteFileDurable(dst, b, 0o555); err != nil {
 		return "", err
 	}
 	d.pruneInits(dir)

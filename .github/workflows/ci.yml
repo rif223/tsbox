@@ -30,6 +30,10 @@ jobs:
       - run: test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)
       - run: go vet ./...
       - run: GOOS=linux go vet ./... && GOOS=windows go vet ./... && GOOS=darwin go vet ./...
+      # the type checker of v8/quickjs boxes (tsc of TypeScript 7, a download pinned in runtimes/versions.env):
+      # TestTypeCheck uses it from out/runtimes/typescript
+      - if: matrix.os == 'ubuntu-24.04'
+        run: bash runtimes/build.sh typescript
       - run: go test -count=1 -timeout 25m ./...
       - if: matrix.os == 'ubuntu-24.04'
         run: go test -race -count=1 ./internal/... ./manifest/...
@@ -65,9 +69,18 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y debootstrap
+          bash scripts/fetch-runtimes.sh
           sudo DENO="$(command -v deno)" bash scripts/build-rootfs.sh
       - name: E2E with gVisor
         run: sudo env "PATH=$PATH" "HOME=$HOME" "GOCACHE=$(go env GOCACHE)" "GOMODCACHE=$(go env GOMODCACHE)" TSBOX_DRIVERS=gvisor bash scripts/wsl-test.sh -v
+      # the built-in runtimes: isolation, limits, the globals the type check declares, the artifact store
+      - name: Runtimes v8 and quickjs with gVisor
+        run: |
+          for rt in v8 quickjs; do
+            sudo env "PATH=$PATH" "HOME=$HOME" "GOCACHE=$(go env GOCACHE)" "GOMODCACHE=$(go env GOMODCACHE)" CGO_ENABLED=0 \
+              TSBOX_TEST_DRIVER=gvisor TSBOX_TEST_RUNTIME=$rt go test -count=1 -v \
+              -run 'TestEscape|TestLimits|TestThreads|TestSiblingsAndNetwork|TestRuntimeGlobals|TestRestoreAfterPrune|TestPruneWaitsForBuilds|TestRestartAfterPowerLoss' .
+          done
       # Benchmarks with systrap and, if the runner has KVM, with kvm; plus the isolation tests under kvm.
       - name: Benchmarks and KVM
         run: |
@@ -113,6 +126,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y debootstrap e2fsprogs
+          bash scripts/fetch-runtimes.sh
           sudo DENO="$(command -v deno)" bash scripts/build-rootfs.sh
           CGO_ENABLED=0 go build -o tsbox ./cmd/tsbox
           sudo env "PATH=$PATH" ./tsbox setup --firecracker --no-rootfs --no-systemd
@@ -130,6 +144,9 @@ jobs:
         run: |
           run() { sudo env "PATH=$PATH" "HOME=$HOME" "GOCACHE=$(go env GOCACHE)" "GOMODCACHE=$(go env GOMODCACHE)" CGO_ENABLED=0 TSBOX_TEST_DRIVER=firecracker "$@"; }
           run TSBOX_FC_JAILER=1 go test -count=1 -run 'TestHello|TestEscape|TestSiblingsAndNetwork|TestBoxOOM|TestFirecrackerJail' .
+          for rt in v8 quickjs; do
+            run TSBOX_FC_JAILER=1 TSBOX_TEST_RUNTIME=$rt go test -count=1 -run 'TestEscape|TestLimits|TestThreads|TestSiblingsAndNetwork|TestRuntimeGlobals' .
+          done
           run go test -run '^$' -bench . -benchtime 3x .
 
   # The hardened systemd unit of "tsbox setup" (issue #8): tsboxd runs as the real systemd service with
@@ -160,6 +177,7 @@ jobs:
           sudo dpkg -i runsc.deb
           sudo apt-get update
           sudo apt-get install -y debootstrap e2fsprogs uidmap
+          bash scripts/fetch-runtimes.sh
           sudo DENO=/usr/local/bin/deno bash scripts/build-rootfs.sh
       - name: Install Firecracker (if the runner has KVM)
         run: |
@@ -188,4 +206,4 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
-      - run: shellcheck scripts/*.sh
+      - run: shellcheck -x -P runtimes:scripts scripts/*.sh runtimes/*.sh

@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rif223/tsbox/internal/build"
 	"github.com/rif223/tsbox/internal/fcguest"
 	"github.com/rif223/tsbox/internal/initbox"
 )
@@ -82,6 +83,8 @@ func Init() {
 		os.Exit(fcguest.InitMain(os.Args[2:]))
 	case "__fcexec":
 		os.Exit(fcguest.ExecMain(os.Args[2:]))
+	case "__bundle":
+		os.Exit(build.BundleMain(os.Args[2:]))
 	}
 }
 
@@ -196,10 +199,18 @@ type BoxSpec struct {
 	Profile string `json:"profile,omitempty"`
 	// Driver runs the box: "gvisor", "firecracker" or "dev". Required: there is no default driver.
 	Driver string `json:"driver,omitempty"`
+	// Runtime is the JavaScript runtime of the box's scripts, e.g. "v8" or "quickjs": one
+	// of the runtimes the operator allows (tsbox daemon --allow-runtime) and the image contains. "" = the
+	// daemon's default runtime.
+	Runtime string `json:"runtime,omitempty"`
 	// Expose makes the box reachable through the gateway of tsboxd at /<box>/ (@tsbox/serve, which it
 	// activates): its scripts register endpoints with serve(handler) and serve("name", handler). The box
 	// itself keeps no network and gets no port.
 	Expose bool `json:"expose,omitempty"`
+	// HTTP routes gateway requests by host and path prefix to the script's fetch handler (triggers.go).
+	HTTP *HTTPSpec `json:"http,omitempty"`
+	// Triggers are cron schedules and queues that call scheduled(event) and queue(batch) (triggers.go).
+	Triggers *TriggerSpec `json:"triggers,omitempty"`
 }
 
 // ExitReason explains why a script ended.
@@ -334,6 +345,7 @@ type ScriptStatus struct {
 type BoxStatus struct {
 	Name     string            `json:"name"`
 	Driver   string            `json:"driver"`
+	Runtime  string            `json:"runtime,omitempty"` // JavaScript runtime ("" = image default)
 	Isolated bool              `json:"isolated"`
 	State    BoxState          `json:"state"`
 	Error    string            `json:"error,omitempty"`
@@ -351,6 +363,10 @@ type BoxStatus struct {
 	Expose bool `json:"expose,omitempty"`
 	// Endpoints the running scripts serve through the gateway ("" = /<box>/, "admin" = /<box>/admin/).
 	Endpoints []string `json:"endpoints,omitempty"`
+	// Triggers counts cron runs, wakes, idle stops and queue deliveries (boxes with http or triggers).
+	Triggers *TriggerStats `json:"triggers,omitempty"`
+	// FromSnapshot: the last start restored a snapshot (snapshot.go) instead of booting.
+	FromSnapshot bool `json:"fromSnapshot,omitempty"`
 }
 
 // ScriptStats are measurements of a script (RSS/threads measured by init, heap reported by the script).

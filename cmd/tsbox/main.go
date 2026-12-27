@@ -236,6 +236,7 @@ func run(args []string) int {
 	hStart := fs.Duration("health-start-period", 0, "failed health checks after the start do not count during (default 0)")
 	onUnhealthy := fs.String("on-unhealthy", "", "when unhealthy: none (only report) | restart (end the script; --restart applies)")
 	drv := fs.String("driver", "", "driver of the box (required): gvisor | firecracker | dev (tsbox doctor lists the usable ones)")
+	rtName := fs.String("runtime", "", "JavaScript runtime of the box, e.g. v8 | quickjs | deno (default: the daemon's --default-runtime; tsbox doctor lists them)")
 	detach := fs.Bool("d", false, "start in the background (tsboxd), print the box name")
 	autoRm := fs.Bool("rm", false, "with -d: remove the box after it ends")
 	rootfs := fs.String("rootfs", "", "not supported: the rootfs is set for tsboxd (TSBOX_ROOTFS or tsbox daemon --rootfs)")
@@ -351,7 +352,7 @@ func run(args []string) int {
 	}
 	absRefs(uses)
 	spec := tsbox.BoxSpec{
-		Name: *name, Limits: limits, Restart: policy, SDKs: uses, Storage: *storage, Profile: *prof, Driver: *drv, Labels: labels, Expose: *expose,
+		Name: *name, Limits: limits, Restart: policy, SDKs: uses, Storage: *storage, Profile: *prof, Driver: *drv, Runtime: *rtName, Labels: labels, Expose: *expose,
 		Scripts: []tsbox.ScriptSpec{{Name: "main", Entry: entry, Limits: sl, Params: rawParams, Health: health}},
 	}
 	if err := spec.Validate(); err != nil {

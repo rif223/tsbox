@@ -131,6 +131,9 @@ func newCLI(t *testing.T, extra ...string) *cli {
 		env = append(env, kv)
 	}
 	env = append(env, "TSBOX_STATE="+state, "TSBOX_IDLE=2m", "TSBOX_DENO="+testDeno)
+	if rt := os.Getenv("TSBOX_TEST_RUNTIME"); rt != "" { // every box gets this runtime (as newEngine in the root package)
+		env = append(env, "TSBOX_ALLOW_RUNTIME="+rt, "TSBOX_DEFAULT_RUNTIME="+rt)
+	}
 	env = append(env, extra...)
 	c := &cli{t: t, state: state, env: env}
 	t.Cleanup(c.shutdown)

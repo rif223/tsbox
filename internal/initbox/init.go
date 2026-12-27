@@ -25,6 +25,7 @@ import (
 
 	"github.com/rif223/tsbox/internal/fsutil"
 	"github.com/rif223/tsbox/internal/proto"
+	"github.com/rif223/tsbox/internal/rtspec"
 )
 
 // Version of tsbox-init (in hello).
@@ -35,14 +36,43 @@ const (
 	pstatsEvery    = 5 * time.Second
 	startupGrace   = 10 * time.Second // the first heartbeat may come this much later
 	maxStderrLine  = 4096
-	scriptQueueLen = 256     // frames towards the script's stdin
-	scriptQueueMax = 4 << 20 // bytes towards the script's stdin
+	scriptQueueMax = 4 << 20 // bytes towards the script's stdin (the only limit: see scriptProc.deliver)
 )
 
 // SIDPattern are valid script names (they end up in argv and logs).
 var SIDPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$`)
 
+// RuntimeSpec replaces Deno by another JavaScript runtime. init reads the image's runtime list from
+// --runtime-spec (default /etc/tsbox/runtime.json in the box's rootfs, see package rtspec) and picks the one
+// named by --runtime (default: the list's default). Placeholders in argv: {artifact}, {sid}, {params} (the
+// element is dropped when there are no parameters), {heapMiB}. See docs/runtimes.md.
+type RuntimeSpec = rtspec.Runtime
+
+// loadRuntimeSpec returns the runtime name of the list in path (nil: no list, the image only has Deno).
+func loadRuntimeSpec(path, name string) (*RuntimeSpec, error) {
+	f, err := rtspec.Load(path)
+	if err != nil {
+		return nil, err
+	}
+	if f == nil {
+		if name != "" && name != "deno" {
+			return nil, fmt.Errorf("runtime %q requested, but the image has no runtime list (%s)", name, path)
+		}
+		return nil, nil
+	}
+	return f.Select(name)
+}
+
+// runtimeName is the name of the runtime the scripts run with ("deno" without a runtime list).
+func (s *initState) runtimeName() string {
+	if s.rt == nil {
+		return "deno"
+	}
+	return s.rt.Name
+}
+
 type initState struct {
+	rt       *RuntimeSpec
 	deno     string
 	uidMode  bool
 	self     string
@@ -59,6 +89,8 @@ func Main(args []string) int {
 	fs := flag.NewFlagSet("__init", flag.ContinueOnError)
 	deno := fs.String("deno", "/usr/local/bin/deno", "Deno in the box")
 	uidMode := fs.Bool("uid-mode", false, "start every script with its own UID (needs SETUID/SETGID/KILL)")
+	rtSpec := fs.String("runtime-spec", "/etc/tsbox/runtime.json", "runtime list of the image (docs/runtimes.md); without it scripts run with Deno")
+	rtName := fs.String("runtime", "", "name of the runtime in the --runtime-spec list (default: the list's default)")
 	baseline := fs.Int64("baseline-rss", 0, "VmRSS of an empty Deno measured by an earlier start (0 = measure now)")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -69,6 +101,10 @@ func Main(args []string) int {
 		return 1
 	}
 	s := &initState{deno: *deno, uidMode: *uidMode, self: self, out: &hostWriter{w: os.Stdout}, procs: map[string]*scriptProc{}}
+	if s.rt, err = loadRuntimeSpec(*rtSpec, *rtName); err != nil {
+		fmt.Fprintln(os.Stderr, "tsbox-init:", err)
+		return 1
+	}
 	if s.uidMode && !hasRssAnon() {
 		// Measuring costs about a second before hello; the host passes the value of an earlier start of the same
 		// rootfs and init (Engine.baselineRSS).
@@ -76,18 +112,19 @@ func Main(args []string) int {
 			s.baseline = s.calibrate()
 		}
 	}
+	br := bufio.NewReaderSize(os.Stdin, 64<<10)
 	s.out.send(&proto.Frame{T: proto.THello, P: proto.Raw(proto.Hello{
-		Proto: proto.Version, Init: Version, UIDMode: s.uidMode, BaselineRSS: s.baseline,
+		Proto: proto.Version, Init: Version, UIDMode: s.uidMode, BaselineRSS: s.baseline, Runtime: s.runtimeName(),
 	})})
 	stopStats := make(chan struct{})
 	go s.pstatsLoop(stopStats)
-	err = s.readHost(os.Stdin)
+	err = s.readHost(br) // ends only with an error: io.EOF when the host closes the pipe
 	close(stopStats)
-	if err != nil && !errors.Is(err, io.EOF) {
+	if !errors.Is(err, io.EOF) {
 		fmt.Fprintln(os.Stderr, "tsbox-init: protocol error from the host:", err)
 	}
 	s.shutdown()
-	if err != nil && !errors.Is(err, io.EOF) {
+	if !errors.Is(err, io.EOF) {
 		return 1
 	}
 	return 0
@@ -112,8 +149,7 @@ func (h *hostWriter) send(f *proto.Frame) {
 	}
 }
 
-func (s *initState) readHost(r io.Reader) error {
-	br := bufio.NewReaderSize(r, 64<<10)
+func (s *initState) readHost(br *bufio.Reader) error {
 	for {
 		f, err := proto.Read(br)
 		if err != nil {
@@ -207,6 +243,18 @@ func (s *initState) start(sid string, st proto.Start) {
 
 func (s *initState) command(sid string, st proto.Start) *exec.Cmd {
 	args := st.DebugExec
+	if len(args) == 0 && s.rt != nil && s.rt.Builtin == "" {
+		for _, a := range s.rt.Argv {
+			if a == "{params}" && len(st.Params) == 0 {
+				continue
+			}
+			a = strings.ReplaceAll(a, "{artifact}", st.Artifact)
+			a = strings.ReplaceAll(a, "{sid}", sid)
+			a = strings.ReplaceAll(a, "{heapMiB}", strconv.Itoa(max(st.HeapMiB, 16)))
+			a = strings.ReplaceAll(a, "{params}", string(st.Params))
+			args = append(args, a)
+		}
+	}
 	if len(args) == 0 {
 		args = []string{s.deno, "run", "--no-prompt", "--no-config", "--no-lock", "--no-remote", "--no-npm",
 			"--allow-read=" + st.Artifact, fmt.Sprintf("--v8-flags=--max-old-space-size=%d", max(st.HeapMiB, 16)),
@@ -224,6 +272,9 @@ func (s *initState) command(sid string, st proto.Start) *exec.Cmd {
 	}
 	cmd := exec.Command(args[0], args[1:]...)
 	cmd.Env = scriptEnv(s.uidMode)
+	if s.rt != nil {
+		cmd.Env = append(cmd.Env, s.rt.Env...)
+	}
 	return cmd
 }
 
@@ -249,7 +300,7 @@ func (s *initState) spawn(sid string, st proto.Start) (*scriptProc, error) {
 	}
 	p := &scriptProc{
 		sid: sid, spec: st, cmd: cmd, init: s, started: time.Now(),
-		queue: make(chan []byte, scriptQueueLen), done: make(chan struct{}),
+		wake: make(chan struct{}, 1), done: make(chan struct{}),
 	}
 	p.lastAlive.Store(0)
 	go p.writeStdin(stdin)
@@ -309,6 +360,13 @@ func (s *initState) calibrate() int64 {
 	cmd := exec.Command(s.self, "__exec", "999", "0", "--", s.deno, "eval", "--no-config",
 		"await new Promise((r) => setTimeout(r, 1500))")
 	cmd.Env = scriptEnv(s.uidMode)
+	if s.rt != nil && s.rt.Builtin == "" {
+		if len(s.rt.Calibrate) == 0 {
+			return 0
+		}
+		cmd = exec.Command(s.self, append([]string{"__exec", "999", "0", "--"}, s.rt.Calibrate...)...)
+		cmd.Env = append(scriptEnv(s.uidMode), s.rt.Env...)
+	}
 	if err := cmd.Start(); err != nil {
 		return 0
 	}

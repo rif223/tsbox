@@ -87,6 +87,7 @@ var hopHeaders = map[string]bool{
 }
 
 type serveResponse struct {
+	WS      bool        `json:"ws"` // the script accepted the WebSocket upgrade (status 101)
 	Status  int         `json:"status"`
 	Headers [][2]string `json:"headers"`
 	Body    []byte      `json:"body"` // base64 in JSON
@@ -94,6 +95,7 @@ type serveResponse struct {
 
 type servePending struct {
 	box, script string
+	ws          bool // a WebSocket upgrade request
 	ch          chan serveResponse
 }
 
@@ -184,8 +186,12 @@ func (p serveProvider) Open(_ context.Context, s sdk.Session) (sdk.Handler, erro
 		Status  int         `json:"status"`
 		Headers [][2]string `json:"headers"`
 		Body    []byte      `json:"body"`
+		WS      bool        `json:"ws"`
 	}) (any, error) {
-		if q.Status < 200 || q.Status > 599 {
+		if q.WS != (q.Status == 101) {
+			return nil, sdk.Errorf(sdk.InvalidArgument, "status 101 only with a webSocket, and the other way round")
+		}
+		if (q.Status < 200 || q.Status > 599) && !q.WS {
 			return nil, sdk.Errorf(sdk.InvalidArgument, "status %d outside 200-599", q.Status)
 		}
 		if len(q.Body) > serveMaxBody {
@@ -201,11 +207,16 @@ func (p serveProvider) Open(_ context.Context, s sdk.Session) (sdk.Handler, erro
 			st.mu.Unlock()
 			return nil, sdk.Errorf(sdk.NotFound, "no open request %d (answered already or timed out)", q.ID)
 		}
+		if q.WS && !pr.ws {
+			st.mu.Unlock()
+			return nil, sdk.Errorf(sdk.InvalidArgument, "request %d is no WebSocket upgrade", q.ID)
+		}
 		delete(st.pending, q.ID)
 		st.mu.Unlock()
-		pr.ch <- serveResponse{Status: q.Status, Headers: q.Headers, Body: q.Body} // buffered (1)
+		pr.ch <- serveResponse{WS: q.WS, Status: q.Status, Headers: q.Headers, Body: q.Body} // buffered (1)
 		return map[string]any{}, nil
 	})
+	p.wsMethods(r)
 	return r, nil
 }
 
@@ -286,12 +297,51 @@ func (e *Engine) serveRequest(w http.ResponseWriter, r *http.Request, b *Box, en
 		serveError(w, code, msg)
 		return code
 	}
+	markUpgraded := func() {}
 	cfg, err := serveLimitsOf(a.config)
 	if err != nil {
 		return reply(http.StatusInternalServerError, "invalid serve configuration")
 	}
+	// WebSocket: only for boxes with http.webSocket; the Origin check stops cross-site WebSocket hijacking,
+	// the slot of box, tenant and address is taken before the script sees the request.
+	var wsKey, wsTenant, wsIP string
+	var wsLim wsLimits
 	if r.Header.Get("Upgrade") != "" {
-		return reply(http.StatusNotImplemented, "upgrades (WebSocket) are not supported")
+		key, ok := isWebSocketRequest(r)
+		if !strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
+			return reply(http.StatusNotImplemented, "only WebSocket upgrades are supported")
+		}
+		if b.spec.HTTP == nil || b.spec.HTTP.WebSocket == nil {
+			return reply(http.StatusNotImplemented, "this box does not accept WebSockets (tsbox.json http.webSocket)")
+		}
+		if !ok || r.ContentLength != 0 {
+			w.Header().Set("Sec-WebSocket-Version", "13")
+			w.Header().Set("Connection", "close") // do not wait for a body that may never come
+			return reply(http.StatusBadRequest, "invalid WebSocket handshake (GET, Connection: Upgrade, version 13, key)")
+		}
+		lim, err := b.spec.HTTP.wsLimits()
+		if err != nil {
+			return reply(http.StatusInternalServerError, "invalid webSocket configuration")
+		}
+		if !originAllowed(r, lim.origins) {
+			return reply(http.StatusForbidden, "WebSocket origin not allowed")
+		}
+		wsIP = r.RemoteAddr
+		if h, _, err := net.SplitHostPort(wsIP); err == nil {
+			wsIP = h
+		}
+		tenant, err := e.wsReserve(b, wsIP, lim)
+		if err != nil {
+			return reply(http.StatusTooManyRequests, err.Error())
+		}
+		wsKey, wsTenant, wsLim = key, tenant, lim
+		upgraded := false
+		defer func() {
+			if !upgraded {
+				e.wsRelease(b.spec.Name, wsTenant, wsIP)
+			}
+		}()
+		markUpgraded = func() { upgraded = true }
 	}
 	if cfg.token != "" {
 		got, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
@@ -345,7 +395,7 @@ func (e *Engine) serveRequest(w http.ResponseWriter, r *http.Request, b *Box, en
 	rr := lim.next[endpoint]
 	lim.next[endpoint]++
 	ch := make(chan serveResponse, 1)
-	pend := &servePending{box: box, ch: ch}
+	pend := &servePending{box: box, ws: wsKey != "", ch: ch}
 	st.pending[id] = pend
 	st.mu.Unlock()
 	defer func() {
@@ -368,12 +418,16 @@ func (e *Engine) serveRequest(w http.ResponseWriter, r *http.Request, b *Box, en
 	headers := make([][2]string, 0, nHeaders+4)
 	for k, vs := range r.Header {
 		ck := http.CanonicalHeaderKey(k)
-		if hopHeaders[ck] || strings.HasPrefix(ck, "X-Forwarded-") || ck == "Forwarded" || !forwardHeader(ck, cfg.token) {
+		if hopHeaders[ck] || strings.HasPrefix(ck, "X-Forwarded-") || ck == "Forwarded" || !forwardHeader(ck, cfg.token) ||
+			ck == "Sec-Websocket-Key" || ck == "Sec-Websocket-Extensions" {
 			continue
 		}
 		for _, v := range vs {
 			headers = append(headers, [2]string{ck, v})
 		}
+	}
+	if wsKey != "" {
+		headers = append(headers, [2]string{"Upgrade", "websocket"})
 	}
 	headers = append(headers, [2]string{"X-Forwarded-For", remote}, [2]string{"X-Forwarded-Proto", scheme},
 		[2]string{"X-Forwarded-Host", r.Host}, [2]string{"X-Forwarded-Prefix", prefix})
@@ -389,7 +443,8 @@ func (e *Engine) serveRequest(w http.ResponseWriter, r *http.Request, b *Box, en
 		Headers  [][2]string `json:"headers"`
 		Body     string      `json:"body,omitempty"`
 		Remote   string      `json:"remote"`
-	}{id, endpoint, r.Method, scheme + "://" + r.Host + uri, headers, base64.StdEncoding.EncodeToString(body), remote})
+		WS       bool        `json:"webSocket,omitempty"`
+	}{id, endpoint, r.Method, scheme + "://" + r.Host + uri, headers, base64.StdEncoding.EncodeToString(body), remote, wsKey != ""})
 
 	// One script that serves the endpoint (in turn); it is recorded before the event goes out, so even an
 	// immediate answer finds it.
@@ -429,6 +484,23 @@ func (e *Engine) serveRequest(w http.ResponseWriter, r *http.Request, b *Box, en
 		return reply(http.StatusBadGateway, "the script ended before it answered")
 	case <-r.Context().Done():
 		return 499 // the client went away
+	}
+
+	if res.WS {
+		extra := http.Header{}
+		for _, kv := range res.Headers {
+			if http.CanonicalHeaderKey(kv[0]) == "Sec-WebSocket-Protocol" && headerHasToken(r.Header, "Sec-WebSocket-Protocol", kv[1]) {
+				extra.Set("Sec-WebSocket-Protocol", kv[1])
+			}
+		}
+		if !e.runWebSocket(w, wsKey, b, s.spec.Name, runDone, id, wsTenant, wsIP, wsLim, extra) {
+			return reply(http.StatusInternalServerError, "the connection cannot be upgraded")
+		}
+		markUpgraded()
+		return http.StatusSwitchingProtocols
+	}
+	if wsKey != "" && res.Status >= 200 && res.Status < 300 {
+		return reply(http.StatusBadGateway, "the script answered the WebSocket upgrade without a webSocket")
 	}
 
 	// All boxes share the gateway's origin: no cookies, no scripts for the others; redirects keep the prefix.

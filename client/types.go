@@ -28,11 +28,13 @@ type Info struct {
 	Idle        string `json:"idle,omitempty"` // idle time until the daemon ends ("" = never)
 	// Drivers lists all drivers of this platform and whether boxes can use them. Every box names its own;
 	// there is no default driver.
-	Drivers  []tsbox.DriverInfo `json:"drivers,omitempty"`
-	StateDir string             `json:"stateDir"`
-	Socket   string             `json:"socket"`
-	Running  int                `json:"running"` // boxes that have not ended
-	Boxes    int                `json:"boxes"`
+	Drivers []tsbox.DriverInfo `json:"drivers,omitempty"`
+	// Runtimes lists the JavaScript runtimes of the image and which ones boxes may choose.
+	Runtimes []tsbox.RuntimeInfo `json:"runtimes,omitempty"`
+	StateDir string              `json:"stateDir"`
+	Socket   string              `json:"socket"`
+	Running  int                 `json:"running"` // boxes that have not ended
+	Boxes    int                 `json:"boxes"`
 	// Gateway is the address of the gateway (tsbox daemon --gateway) that reaches exposed boxes at /<box>/;
 	// "" if it is off.
 	Gateway string `json:"gateway,omitempty"`

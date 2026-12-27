@@ -22,7 +22,9 @@ type scriptProc struct {
 
 	lastAlive atomic.Int64 // UnixNano of the last heartbeat; 0 = none yet
 	queued    atomic.Int64 // bytes in queue
-	queue     chan []byte
+	qmu       sync.Mutex
+	queue     [][]byte      // frames towards the script's stdin, in order
+	wake      chan struct{} // signals writeStdin (capacity 1)
 	pumps     sync.WaitGroup
 	done      chan struct{}
 
@@ -45,38 +47,56 @@ func (p *scriptProc) kill(reason, detail string) {
 	}
 }
 
-// deliver queues a frame towards the script. If the queue overflows, the script no longer keeps up
-// reading: it is ended instead of blocking init or the host.
+// deliver queues a frame towards the script. If more than scriptQueueMax bytes wait, the script no longer
+// keeps up reading: it is ended instead of blocking init or the host. Only bytes count, not frames: a script
+// with many SDK calls in flight gets as many small replies at once (e.g. 400 rate_limited answers), and a
+// frame limit (formerly 256) ended such scripts depending on how fast the pipe drained.
 func (p *scriptProc) deliver(f *proto.Frame) {
 	b, err := proto.Encode(f)
 	if err != nil {
 		return
+	}
+	select {
+	case <-p.done:
+		return
+	default:
 	}
 	if p.queued.Add(int64(len(b))) > scriptQueueMax {
 		p.queued.Add(-int64(len(b)))
 		p.kill("backpressure", "script does not read its messages")
 		return
 	}
+	p.qmu.Lock()
+	p.queue = append(p.queue, b)
+	p.qmu.Unlock()
 	select {
-	case p.queue <- b:
-	case <-p.done:
-		p.queued.Add(-int64(len(b)))
+	case p.wake <- struct{}{}:
 	default:
-		p.queued.Add(-int64(len(b)))
-		p.kill("backpressure", "script does not read its messages")
 	}
 }
 
 func (p *scriptProc) writeStdin(w io.WriteCloser) {
 	defer w.Close()
 	for {
-		select {
-		case <-p.done:
-			return
-		case b := <-p.queue:
+		p.qmu.Lock()
+		batch := p.queue
+		p.queue = nil
+		p.qmu.Unlock()
+		if len(batch) == 0 {
+			select {
+			case <-p.done:
+				return
+			case <-p.wake:
+			}
+			continue
+		}
+		for i, b := range batch {
 			_, err := w.Write(b)
 			p.queued.Add(-int64(len(b)))
 			if err != nil {
+				for _, rest := range batch[i+1:] {
+					p.queued.Add(-int64(len(rest)))
+				}
 				return
 			}
 		}

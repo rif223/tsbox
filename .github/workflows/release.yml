@@ -23,6 +23,9 @@ jobs:
           test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)
           go vet ./...
           go test -count=1 ./internal/... ./manifest/... ./client/... ./sdk/...
+      # the built-in runtimes come from the release pinned in runtimes/prebuilt.env (runtimes.yml builds it)
+      - name: Runtimes
+        run: bash scripts/fetch-runtimes.sh
       - name: Build
         run: bash scripts/release.sh "${GITHUB_REF_NAME}"
       # Supply chain: an SBOM of the Go module, and signed attestations (build provenance and SBOM) for every

@@ -84,5 +84,8 @@ func initArgs(s driver.Spec) []string {
 	if s.BaselineRSS > 0 {
 		args = append(args, "--baseline-rss", strconv.FormatInt(s.BaselineRSS, 10))
 	}
+	if s.Runtime != "" {
+		args = append(args, "--runtime", s.Runtime)
+	}
 	return args
 }

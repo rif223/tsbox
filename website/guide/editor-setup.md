@@ -36,7 +36,9 @@ Add `.tsbox/` to your `.gitignore`.
 tsbox check bot.ts --sdk kv --sdk http --grant http:host=api.github.com
 ```
 
-`tsbox check` builds the script exactly as `run` would – `deno bundle --check` with the given SDKs – and prints
+`tsbox check` builds the script exactly as `run` would – with the type check of the box's runtime
+(`deno bundle --check` for `deno`, TypeScript 7 against the runtime's globals for `v8` and `quickjs`) and the given
+SDKs – and prints
 the artifact's hash, without starting anything and without a daemon:
 
 ```

@@ -122,7 +122,7 @@ func psCmd(args []string) int {
 			return 0
 		}
 		w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-		fmt.Fprintln(w, "BOX\tSTATE\tSCRIPTS\tDRIVER\tUPTIME\tROUTE\tPROJECT")
+		fmt.Fprintln(w, "BOX\tSTATE\tSCRIPTS\tDRIVER\tRUNTIME\tUPTIME\tROUTE\tPROJECT")
 		for _, b := range boxes {
 			ready := 0
 			for _, s := range b.Scripts {
@@ -157,7 +157,11 @@ func psCmd(args []string) int {
 			if b.Expose {
 				pl = "/" + b.Name + "/"
 			}
-			fmt.Fprintf(w, "%s\t%s\t%d/%d\t%s\t%s\t%s\t%s\n", b.Name, state, ready, len(b.Scripts), b.Driver, up, pl, proj)
+			rt := b.Runtime
+			if rt == "" {
+				rt = "-"
+			}
+			fmt.Fprintf(w, "%s\t%s\t%d/%d\t%s\t%s\t%s\t%s\t%s\n", b.Name, state, ready, len(b.Scripts), b.Driver, rt, up, pl, proj)
 		}
 		w.Flush()
 		return 0
