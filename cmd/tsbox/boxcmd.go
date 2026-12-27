@@ -527,3 +527,34 @@ func startFresh(ctx context.Context, c *client.Client, name string) error {
 	_, err = c.Start(ctx, name, env)
 	return err
 }
+
+// uploadMissing uploads the scripts of a box from before 0.9.0, which tsboxd still reads by path, and reports
+// whether it did. As the user tsbox (tsbox setup) tsboxd cannot read them in a home directory: the box would
+// not start again.
+func uploadMissing(ctx context.Context, c *client.Client, name string) (bool, error) {
+	info, err := c.Inspect(ctx, name)
+	if err != nil {
+		return false, err
+	}
+	spec := info.Spec
+	missing := func() (n int) {
+		for _, sc := range spec.Scripts {
+			if sc.Entry != "" && sc.Context == "" {
+				n++
+			}
+		}
+		return n
+	}
+	before := missing()
+	if before == 0 {
+		return false, nil
+	}
+	if err := c.UploadContexts(ctx, &spec); err != nil {
+		return false, err
+	}
+	if missing() == before { // daemon without the contexts API
+		return false, nil
+	}
+	_, err = c.Update(ctx, name, client.UpdateRequest{Spec: spec, Env: client.LookupEnv(spec)})
+	return err == nil, err
+}

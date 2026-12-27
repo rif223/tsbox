@@ -106,7 +106,16 @@ func upCmd(args []string) int {
 			if ex, ok := existing[spec.Name]; ok {
 				if ex.Labels[client.LabelSpecHash] == r.Hash {
 					if running(ex.State) {
-						fmt.Printf("%s: up to date\n", spec.Name)
+						uploaded, err := uploadMissing(ctx, c, spec.Name)
+						if err != nil {
+							fmt.Fprintf(os.Stderr, "tsbox: %s: %v\n", spec.Name, err)
+							return 1
+						}
+						if uploaded {
+							fmt.Printf("%s: scripts uploaded\n", spec.Name)
+						} else {
+							fmt.Printf("%s: up to date\n", spec.Name)
+						}
 						continue
 					}
 					if err := startFresh(ctx, c, spec.Name); err != nil {

@@ -8,3 +8,4 @@ type stepFunc func(desc string, cmd ...string) error
 func setupDaemonUser(stepFunc, bool, string) error { return nil }
 func prepareState(stepFunc, bool, string) error    { return nil }
 func daemonUserProblems(string) []string           { return nil }
+func noteUploads()                                 {}

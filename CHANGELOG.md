@@ -5,6 +5,19 @@ versions are the tags `v<version>` (see CONTRIBUTING.md, Releases).
 
 ## [Unreleased]
 
+### Upgrading
+
+- **System installations from before 0.9.0** (tsboxd as root): after `sudo tsbox setup --force`, tsboxd runs as the
+  user `tsbox` and cannot read scripts in home directories, so boxes created by 0.8 or older do not start again on
+  their own. Setup names them now; `tsbox start <box> …`, as the user who owns the scripts, uploads the scripts
+  and starts the boxes. Without the gap: replace the binary, `sudo systemctl restart tsboxd`, `tsbox update <box>` for
+  every box, and only then `sudo tsbox setup --force`.
+
+### Fixed
+
+- `tsbox up` said "up to date" for a running box of 0.8 or older and left its scripts to be read by path. It uploads
+  them now.
+
 ## [0.10.0] - 2026-12-27
 
 ### Upgrading

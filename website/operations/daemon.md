@@ -41,7 +41,9 @@ package `uidmap`). Boxes get cgroups below the service's own (`Delegate=yes`). D
 `/var/lib/tsbox` to the user (the rootfs and the profiles stay root's), removes the few files only root may
 read from the rootfs, and passes `TSBOX_ROOTFS` and `TSBOX_PROFILES` from its environment into the unit.
 Firecracker needs `apt install uidmap`. An existing unit is only replaced with `tsbox setup --force`, which
-moves an existing root installation over.
+moves an existing root installation over. Boxes created by tsbox 0.8 or older have no uploaded scripts, and tsboxd
+as the user `tsbox` cannot read them in a home directory: setup names these boxes, and `tsbox start <box> …`, run by
+the owner of the scripts, uploads the scripts and starts them.
 
 Hardening on top of the user: `ProtectSystem=strict` (writable only `/var/lib/tsbox`, `/run/tsbox` and `/tmp`),
 `ProtectHome=read-only`, `PrivateIPC`, `RemoveIPC`, `ProtectProc=invisible`, `DevicePolicy=closed` with only
