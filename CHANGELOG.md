@@ -9,6 +9,8 @@ versions are the tags `v<version>` (see CONTRIBUTING.md, Releases).
 
 - `tsbox setup` also named boxes without a restart policy as "do not run yet", although tsboxd never starts them on
   its own.
+- Several `tsbox` processes started at once failed, or left an incomplete bundled SDK behind, when the bundled SDKs
+  were not unpacked in the state directory yet (`…/sdks/builtin/….tmp/mod.ts: no such file or directory`).
 
 ## [0.10.1] - 2026-12-27
 

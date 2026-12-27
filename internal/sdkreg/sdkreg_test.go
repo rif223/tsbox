@@ -5,7 +5,9 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/rif223/tsbox/sdks"
 )
@@ -109,5 +111,81 @@ func TestAddRemoveAtomic(t *testing.T) {
 	}
 	if err := r.Remove("demo"); err == nil || !strings.Contains(err.Error(), "not installed") {
 		t.Fatalf("second Remove: %v", err)
+	}
+}
+
+// TestBuiltinsConcurrent: several processes unpack the bundled SDKs into the same empty state directory at once.
+// Every goroutine has its own Registry, so its mutex does not help, just like between processes.
+func TestBuiltinsConcurrent(t *testing.T) {
+	for range 10 {
+		state := t.TempDir()
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		for range 8 {
+			wg.Go(func() {
+				r := New(state)
+				<-start
+				for _, n := range sdks.Names {
+					if _, err := r.Resolve(n); err != nil {
+						t.Errorf("%s: %v", n, err)
+					}
+				}
+			})
+		}
+		close(start)
+		wg.Wait()
+		ents, err := os.ReadDir(filepath.Join(state, "sdks", "builtin"))
+		if err != nil || len(ents) != len(sdks.Names) {
+			t.Errorf("want one directory per SDK and no leftovers: %v %v", ents, err)
+		}
+		if t.Failed() {
+			return
+		}
+	}
+}
+
+// TestStaleTemporaries: leftovers of interrupted runs disappear, also those with the fixed names of older versions;
+// young ones may belong to a running process and stay.
+func TestStaleTemporaries(t *testing.T) {
+	r := New(t.TempDir())
+	builtin := filepath.Join(r.root, "builtin")
+	old := time.Now().Add(-2 * staleAge)
+	mk := func(p string, mtime time.Time) string {
+		t.Helper()
+		if err := os.MkdirAll(p, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(p, "mod.ts"), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(p, mtime, mtime); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	young := mk(filepath.Join(builtin, "kv-0.tmp-1"), time.Now())
+	stale := []string{mk(filepath.Join(builtin, "kv-0.tmp"), old), mk(filepath.Join(builtin, "kv-0.tmp-2"), old)}
+	if _, err := r.Resolve("kv"); err != nil {
+		t.Fatal(err)
+	}
+	lockTmp := r.lockPath() + ".tmp"
+	if err := os.WriteFile(lockTmp, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(lockTmp, old, old); err != nil {
+		t.Fatal(err)
+	}
+	src := filepath.Join(t.TempDir(), "demo")
+	writeSDK(t, src, "demo")
+	if _, err := r.Add(src); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range append(stale, lockTmp) {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Errorf("leftover %s still there: %v", p, err)
+		}
+	}
+	if _, err := os.Stat(young); err != nil {
+		t.Errorf("young temporary directory removed: %v", err)
 	}
 }
