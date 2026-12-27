@@ -4,7 +4,7 @@
 Portainer agent. Run it next to `tsboxd` on a Linux server (for example one with the Firecracker driver), and manage
 that server's boxes, logs, statistics, events and projects from your local Boxhand as if they were local.
 
-[GitHub: rif223/boxhand-agent](https://github.com/rif223/boxhand-agent) · current version 0.3.0 · needs tsbox 0.9.0 · MIT license
+[GitHub: rif223/boxhand-agent](https://github.com/rif223/boxhand-agent) · current version 0.4.0 · needs tsbox 0.10.1 · MIT license
 
 ```
 this PC                                   other machine
@@ -31,8 +31,9 @@ this PC                                   other machine
 
 ## Requirements
 
-- Linux with a running **tsboxd 0.7 or newer**, 0.9 recommended (`sudo tsbox setup`, optionally `--firecracker`)
-- the **`tsbox` CLI in the daemon's version** next to the agent: a system daemon of tsbox 0.9 refuses an older CLI
+- Linux with a running **tsboxd 0.7 or newer**, 0.10 recommended (`sudo tsbox setup`, optionally `--firecracker`)
+- the **`tsbox` CLI in the daemon's version** next to the agent: a system daemon of tsbox 0.9 refuses an older CLI,
+  and starting a script with a chosen [runtime](/guide/runtimes) needs 0.10
 - Go 1.26 to build
 
 With an older daemon most things work, but health checks (before 0.5) and the network view (before 0.7) answer 404.
