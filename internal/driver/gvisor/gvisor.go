@@ -83,10 +83,7 @@ func New(cfg Config) (*Driver, error) {
 		return nil, fmt.Errorf("gvisor: runsc not found (%w). Install gVisor or use --driver dev (no isolation)", err)
 	}
 	cfg.Runsc = p
-	if !profile.Exists(cfg.RootFS) {
-		return nil, fmt.Errorf("gvisor: rootfs %s has neither a runtime list (/%s) nor /%s", cfg.RootFS, profile.RuntimeList, profile.Deno)
-	}
-	if err := checkMountPoints(cfg.RootFS); err != nil {
+	if err := checkImage(cfg.RootFS); err != nil {
 		return nil, err
 	}
 	// Without root runsc runs rootless: in a user namespace of its own that maps only the daemon's UID, in
@@ -214,15 +211,21 @@ func (d *Driver) Close() error {
 	return nil
 }
 
+// checkImage checks the image of the driver or of a box: it has a runtime list or Deno (Deno is optional next to
+// the built-in runtimes), and the mount points.
+func checkImage(dir string) error {
+	if !profile.Exists(dir) {
+		return fmt.Errorf("gvisor: rootfs %s has neither a runtime list (/%s) nor /%s", dir, profile.RuntimeList, profile.Deno)
+	}
+	return checkMountPoints(dir)
+}
+
 func (d *Driver) Start(ctx context.Context, spec driver.Spec) (driver.Box, error) {
 	if err := spec.Validate(); err != nil {
 		return nil, err
 	}
 	if spec.RootFS != "" {
-		if _, err := os.Stat(filepath.Join(spec.RootFS, "usr/local/bin/deno")); err != nil {
-			return nil, fmt.Errorf("gvisor: rootfs %s contains no /usr/local/bin/deno", spec.RootFS)
-		}
-		if err := checkMountPoints(spec.RootFS); err != nil {
+		if err := checkImage(spec.RootFS); err != nil {
 			return nil, err
 		}
 	}

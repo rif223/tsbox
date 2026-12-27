@@ -16,6 +16,7 @@ import (
 	"github.com/rif223/tsbox"
 	"github.com/rif223/tsbox/internal/driver/firecracker"
 	"github.com/rif223/tsbox/internal/driver/gvisor"
+	"github.com/rif223/tsbox/internal/profile"
 )
 
 // daemonUser runs tsboxd (systemd unit of "tsbox setup"); its group "tsbox" gives clients the socket.
@@ -193,7 +194,7 @@ func statOwner(p string) ([2]int, bool) {
 // ldconfig cache, /root); nothing in a box needs them, so they are removed and directories opened for
 // reading. build-rootfs.sh does the same for new rootfs directories and profiles.
 func readableRootFS(dir string) error {
-	if _, err := os.Stat(filepath.Join(dir, "usr/local/bin/deno")); err != nil {
+	if !profile.Exists(dir) {
 		return nil // not built (yet)
 	}
 	for _, m := range gvisor.MountPoints {

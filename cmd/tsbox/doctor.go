@@ -9,7 +9,9 @@ import (
 	"os/user"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/rif223/tsbox"
@@ -381,7 +383,7 @@ func setupCmd(args []string) int {
 	withDeno := fs.Bool("deno", false, "also put the host's Deno into the rootfs (runtime deno, tsbox daemon --allow-runtime deno)")
 	noSystemd := fs.Bool("no-systemd", false, "no systemd unit")
 	withFC := fs.Bool("firecracker", false, "also install the firecracker binary and the guest kernel (optional driver)")
-	force := fs.Bool("force", false, "replace an existing systemd unit that differs")
+	force := fs.Bool("force", false, "replace an existing systemd unit that differs; with --runtimes or --deno also rebuild an existing rootfs")
 	remove := fs.Bool("remove", false, "stop tsboxd and remove what starts it (systemd unit, logon entry, LaunchAgent); boxes, rootfs and group stay")
 	usageFor(fs, "setup [--dry-run] [--no-rootfs] [--no-systemd] [--firecracker] [--force] | setup --remove [--dry-run]")
 	if _, ok := parsePos(fs, args, 0, 0); !ok {
@@ -415,9 +417,11 @@ func setupCmd(args []string) int {
 		return 1
 	}
 	rfs := rootfsDir()
+	startDaemon := func() {} // starts tsboxd again if the rebuild of the image stopped it
 	if !*noRootfs {
-		if profile.Exists(rfs) {
-			fmt.Println("== rootfs present:", rfs)
+		present := profile.Exists(rfs)
+		if present && !(*force && (*runtimes != "" || *withDeno)) {
+			fmt.Println("== rootfs present:", rfs, "(rebuild it with other runtimes: --force --runtimes <dir>)")
 		} else {
 			// The built-in runtimes (make runtimes, or the release archive tsbox-runtimes-*.tar.gz unpacked);
 			// Deno only with --deno (runtime deno) or when there are no runtimes (an image like before).
@@ -439,6 +443,18 @@ func setupCmd(args []string) int {
 			if rts == "" {
 				rts = "none"
 				fmt.Println("== no built-in runtimes found (--runtimes <dir>): the image gets Deno only")
+			}
+			if present && deno == "" && slices.Contains(imageRuntimeNames(rfs), "deno") {
+				fmt.Println("== the runtime deno is removed from the image (--deno keeps it)")
+			}
+			// Boxes run on this image: tsboxd is stopped while it changes and started again in any case (it
+			// restores its boxes, and reads the runtimes of the image anew).
+			if present && !*noSystemd && exec.Command("systemctl", "is-active", "--quiet", "tsboxd").Run() == nil {
+				if err := step("stop tsboxd while the image is rebuilt", "systemctl", "stop", "tsboxd"); err != nil {
+					return fail(err)
+				}
+				startDaemon = sync.OnceFunc(func() { _ = step("start tsboxd", "systemctl", "start", "tsboxd") })
+				defer func() { startDaemon() }()
 			}
 			script := filepath.Join(os.TempDir(), "tsbox-build-rootfs.sh")
 			if !*dry {
@@ -472,6 +488,7 @@ func setupCmd(args []string) int {
 			return fail(err)
 		}
 	}
+	startDaemon()
 	fmt.Println("\nGrant users access (as with docker): usermod -aG tsbox <user>")
 	if *dry {
 		return 0

@@ -18,7 +18,7 @@ Static binaries for **Linux, Windows and macOS** (amd64 and arm64) are on the
 ::: code-group
 
 ```bash [Linux / macOS]
-V=0.9.0
+V=0.10.0
 OS=linux        # or: darwin
 ARCH=amd64      # or: arm64
 curl -fLO "https://github.com/rif223/tsbox/releases/download/v$V/tsbox_${V}_${OS}_${ARCH}.tar.gz"
@@ -29,7 +29,7 @@ sudo install -m 755 "tsbox_${V}_${OS}_${ARCH}/tsbox" /usr/local/bin/
 ```
 
 ```powershell [Windows (PowerShell)]
-$V = "0.9.0"
+$V = "0.10.0"
 $Arch = "amd64"   # or: arm64
 Invoke-WebRequest "https://github.com/rif223/tsbox/releases/download/v$V/tsbox_${V}_windows_$Arch.zip" -OutFile tsbox.zip
 Expand-Archive tsbox.zip -DestinationPath "$env:LOCALAPPDATA\Programs\tsbox"
@@ -37,6 +37,21 @@ Expand-Archive tsbox.zip -DestinationPath "$env:LOCALAPPDATA\Programs\tsbox"
 ```
 
 :::
+
+**Linux amd64:** also install the built-in runtimes `v8` and `quickjs`. `tsbox setup` looks for them in
+`/usr/local/lib/tsbox/runtimes` and puts them into the image; without them the image gets only the host's Deno.
+
+```bash
+curl -fLO "https://github.com/rif223/tsbox/releases/download/v$V/tsbox-runtimes_${V}_linux_amd64.tar.gz"
+sha256sum --check --ignore-missing SHA256SUMS
+sudo mkdir -p /usr/local/lib/tsbox/runtimes
+sudo tar -xzf "tsbox-runtimes_${V}_linux_amd64.tar.gz" -C /usr/local/lib/tsbox/runtimes --strip-components=1 --no-same-owner
+```
+
+There is no runtime archive for Linux arm64: install Deno there before `tsbox setup`.
+
+An image that already exists is kept by `tsbox setup`. To rebuild it with the runtimes (with `--deno` to keep the
+runtime `deno`): `sudo tsbox setup --force --runtimes /usr/local/lib/tsbox/runtimes`.
 
 ## From source
 
@@ -78,7 +93,7 @@ tsbox doctor
 | Starts tsboxd permanently | systemd unit (`--no-systemd` to skip) | `HKCU\…\Run` logon entry | LaunchAgent `dev.tsbox.tsboxd` |
 | Firecracker binary, jailer, guest kernel | with `--firecracker` | – | – |
 
-Useful flags: `--dry-run` shows what would happen; `--force` replaces a systemd unit that differs;
+Useful flags: `--dry-run` shows what would happen; `--force` replaces a systemd unit that differs (with `--runtimes` or `--deno` it also rebuilds the rootfs);
 `tsbox setup --remove` stops tsboxd and removes what starts it (boxes, rootfs and group stay).
 
 ::: tip Without setup
