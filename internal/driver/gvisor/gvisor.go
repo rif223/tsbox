@@ -24,6 +24,7 @@ import (
 
 	"github.com/rif223/tsbox/internal/driver"
 	"github.com/rif223/tsbox/internal/driver/cgroup"
+	"github.com/rif223/tsbox/internal/fsutil"
 	"github.com/rif223/tsbox/internal/profile"
 )
 
@@ -53,6 +54,8 @@ type Driver struct {
 	cfg  Config
 	note string // why the platform was chosen, if not the default
 	init string // tsbox binary for builds with esbuild (SetInit)
+
+	initMu sync.Mutex // see installInit
 }
 
 // SetInit sets the tsbox binary the build sandbox runs for esbuild builds (the engine's init binary).
@@ -318,6 +321,14 @@ func (d *Driver) installInit(src string) (string, error) {
 	if err := requireStatic(src); err != nil {
 		return "", err
 	}
+	// One writer: the first builds of a daemon run in parallel. With a shared "tsbox.tmp" and no lock the
+	// second rename failed ("no such file or directory"), and a sandbox could start a binary that another build
+	// was still writing.
+	d.initMu.Lock()
+	defer d.initMu.Unlock()
+	if _, err := os.Stat(dst); err == nil {
+		return dir, nil
+	}
 	b, err := os.ReadFile(src)
 	if err != nil {
 		return "", err
@@ -328,11 +339,7 @@ func (d *Driver) installInit(src string) (string, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
 	}
-	tmp := dst + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o555); err != nil {
-		return "", err
-	}
-	if err := os.Rename(tmp, dst); err != nil {
+	if err := fsutil.WriteFileDurable(dst, b, 0o555); err != nil {
 		return "", err
 	}
 	d.pruneInits(dir)
