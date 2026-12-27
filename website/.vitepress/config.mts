@@ -1,6 +1,12 @@
+import { readFileSync } from "node:fs";
 import { defineConfig } from "vitepress";
 
 const repo = "https://github.com/rif223/tsbox";
+
+// The version in the menu is the newest release in the changelog.
+const changelog = readFileSync(new URL("../../CHANGELOG.md", import.meta.url), "utf8");
+const version = changelog.match(/^## \[(\d+\.\d+\.\d+)\]/m)?.[1];
+if (!version) throw new Error("CHANGELOG.md: no released version found");
 
 export default defineConfig({
   title: "tsbox",
@@ -40,7 +46,7 @@ export default defineConfig({
       { text: "Security", link: "/security/", activeMatch: "/security/" },
       { text: "Ecosystem", link: "/ecosystem/", activeMatch: "/ecosystem/" },
       {
-        text: "v0.7.0",
+        text: `v${version}`,
         items: [
           { text: "Internals", link: "/internals/architecture" },
           { text: "Changelog", link: "/changelog" },
