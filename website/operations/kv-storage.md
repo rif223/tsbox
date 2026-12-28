@@ -12,7 +12,7 @@ The data of [`@tsbox/kv`](/sdks/kv) is organized in **namespaces**: one per stor
 The journal is compacted into the snapshot once it is larger than the snapshot. Files of tsbox 0.3 are migrated
 automatically. This is designed for the default quota of 1 MiB per script; for larger data, use your own store.
 
-## Reading data as an operator
+## Reading and deleting data as an operator
 
 ```bash
 curl --unix-socket /run/tsbox/tsboxd.sock http://tsboxd/v1/kv
@@ -23,8 +23,14 @@ curl --unix-socket /run/tsbox/tsboxd.sock 'http://tsboxd/v1/kv/bot/main?limit=10
 - `GET /v1/kv/{storage}/{script}?after=&limit=` returns entries page by page (value, version, expiry; ≤ 500 per
   page).
 
-Read-only, on the socket like the rest of the API – a web UI does not need file access to `<state>/kv`. Go:
-`Engine.KVNamespaces`, `Engine.KVEntries`, `client.KVNamespaces`, `client.KVEntries`.
+- `DELETE /v1/kv/{storage}` deletes all data of a storage area, of every script. It answers `in_use` (409) while a
+  box uses the area, also a stopped one: remove the box first. An area without data is not an error.
+
+All on the socket like the rest of the API – a web UI does not need file access to `<state>/kv`. Go:
+`Engine.KVNamespaces`, `Engine.KVEntries`, `Engine.DeleteKV`, and the same names on `client.Client`.
+
+`tsbox rm` keeps the data. `tsbox rm --data bot` deletes it with the box; if another box shares the storage area,
+the data stays and the command says so. Deleted data cannot be restored.
 
 ## Your own store
 
@@ -66,4 +72,6 @@ A store must provide:
 - **the quota** – keys + values of all unexpired entries of the namespace (`kvstore.Size`).
 
 Implement the optional `kvstore.Lister` (`Namespaces(ctx)`) to support `GET /v1/kv`; without it that endpoint
-answers `not_supported`, while reading one namespace still works.
+answers `not_supported`, while reading one namespace still works. Implement `kvstore.Deleter`
+(`DeleteStorage(ctx, storage)`) to support `DELETE /v1/kv/{storage}` and `tsbox rm --data`. The context of an
+`Update` ends with its box: check it before writing, so a late call does not bring deleted data back.

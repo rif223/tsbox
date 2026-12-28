@@ -1,9 +1,11 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -44,6 +46,7 @@ func (d *Daemon) routes() http.Handler {
 	m.HandleFunc("GET /v1/routes", d.quick(d.hRoutes))
 	m.HandleFunc("GET /v1/kv", d.quick(d.hKVList))
 	m.HandleFunc("GET /v1/kv/{storage}/{script}", d.quick(d.hKVEntries))
+	m.HandleFunc("DELETE /v1/kv/{storage}", d.hKVDelete)
 	m.HandleFunc("POST /v1/sdks/{name}/release", d.quick(d.hReleaseSDK))
 	m.HandleFunc("POST /v1/shutdown", d.quick(d.hShutdown))
 	return m
@@ -526,10 +529,15 @@ func (d *Daemon) hTenants(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, 200, out)
 }
 
-// kvErr maps the errors of the kv read access to API errors.
+// kvErr maps the errors of the kv access to API errors.
 func kvErr(err error) error {
-	if errors.Is(err, tsbox.ErrKVUnavailable) || errors.Is(err, tsbox.ErrKVNotListable) {
+	switch {
+	case errors.Is(err, tsbox.ErrKVUnavailable), errors.Is(err, tsbox.ErrKVNotListable), errors.Is(err, tsbox.ErrKVNotDeletable):
 		return &client.Error{Status: 501, Code: "not_supported", Message: err.Error()}
+	case errors.Is(err, tsbox.ErrKVInvalidName):
+		return &client.Error{Status: 400, Code: "invalid", Message: err.Error()}
+	case errors.Is(err, tsbox.ErrKVInUse):
+		return &client.Error{Status: 409, Code: "in_use", Message: err.Error()}
 	}
 	return err
 }
@@ -562,13 +570,32 @@ func (d *Daemon) hKVEntries(w http.ResponseWriter, r *http.Request) {
 	ns := kvstore.Namespace{Storage: r.PathValue("storage"), Script: r.PathValue("script")}
 	entries, more, err := d.e.KVEntries(r.Context(), ns, q.Get("after"), limit)
 	if err != nil {
-		if errors.Is(err, tsbox.ErrKVInvalidName) {
-			err = &client.Error{Status: 400, Code: "invalid", Message: err.Error()}
-		}
 		writeErr(w, kvErr(err))
 		return
 	}
 	writeJSON(w, 200, client.KVPage{Entries: entries, More: more})
+}
+
+// hKVDelete deletes the data of a storage area no box uses (DELETE /v1/kv/{storage}).
+func (d *Daemon) hKVDelete(w http.ResponseWriter, r *http.Request) {
+	storage := r.PathValue("storage")
+	// The engine knows only loaded boxes; after a restart of tsboxd stopped ones are only here. Their
+	// specification cannot start to use the area afterwards without Engine.Create, which refuses meanwhile.
+	for _, rec := range d.records() {
+		rec.mu.Lock()
+		used := cmp.Or(rec.spec.Storage, rec.name) == storage
+		rec.mu.Unlock()
+		if used {
+			writeErr(w, &client.Error{Status: 409, Code: "in_use", Message: fmt.Sprintf("kv storage area %q is used by box %q: remove the box first", storage, rec.name)})
+			return
+		}
+	}
+	if err := d.e.DeleteKV(r.Context(), storage); err != nil {
+		writeErr(w, kvErr(err))
+		return
+	}
+	d.log.Info("kv data deleted", "storage", storage)
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (d *Daemon) hShutdown(w http.ResponseWriter, _ *http.Request) {

@@ -71,7 +71,7 @@ can reach it can start boxes with the daemon's rights. See [Running tsboxd](/ope
 Stateful SDKs (`kv`) keep data per **storage area** and script. `tsbox run` uses the script's file name as the
 storage area; boxes from `tsbox.json` and the Go API use the box name (`<project>-<box>` in a project); pass `--storage <name>` (or
 `"storage"` in `tsbox.json`) to share it between boxes or keep it across renames. Data
-survives `tsbox rm` and `tsbox down`.
+survives `tsbox rm` (without `--data`) and `tsbox down`.
 
 ## Project
 

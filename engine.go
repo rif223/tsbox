@@ -177,16 +177,18 @@ type Engine struct {
 	closed  bool
 	wg      sync.WaitGroup
 
-	mu      sync.Mutex
-	boxes   map[string]*Box
-	serve   serveState   // @tsbox/serve: open requests and limits
-	gateway gatewayState // the gateway: counters
-	ws      wsState      // open WebSockets (ws.go)
-	snap    snapState    // snapshot starts (snapshot.go)
-	queues  queueStore   // queue.go
-	trigMu  sync.Mutex
-	trigOff chan struct{}
-	tenants map[string]*bucket // gateway rate per tenant (under trigMu)
+	mu    sync.Mutex
+	boxes map[string]*Box
+	// kvDeleting: storage areas DeleteKV is deleting right now
+	kvDeleting map[string]int
+	serve      serveState   // @tsbox/serve: open requests and limits
+	gateway    gatewayState // the gateway: counters
+	ws         wsState      // open WebSockets (ws.go)
+	snap       snapState    // snapshot starts (snapshot.go)
+	queues     queueStore   // queue.go
+	trigMu     sync.Mutex
+	trigOff    chan struct{}
+	tenants    map[string]*bucket // gateway rate per tenant (under trigMu)
 
 	reg       *sdkreg.Registry
 	providers map[string]sdk.Provider
@@ -305,7 +307,7 @@ func New(ctx context.Context, opts ...Option) (*Engine, error) {
 	if kv == nil {
 		kv = kvstore.NewFileStore(filepath.Join(cfg.stateDir, "kv"))
 	}
-	e := &Engine{cfg: cfg, drivers: map[string]driver.Driver{}, drvErr: map[string]driverErr{}, boxes: map[string]*Box{}, reg: sdkreg.New(cfg.stateDir, cfg.sdkDirs...),
+	e := &Engine{cfg: cfg, drivers: map[string]driver.Driver{}, drvErr: map[string]driverErr{}, boxes: map[string]*Box{}, kvDeleting: map[string]int{}, reg: sdkreg.New(cfg.stateDir, cfg.sdkDirs...),
 		ext: map[string]*extproc.Provider{}, kv: kv, providers: map[string]sdk.Provider{
 			"log":  logprov.Provider{},
 			"kv":   kvprov.NewWithStore(kv),
@@ -518,6 +520,10 @@ func (e *Engine) Create(ctx context.Context, spec BoxSpec) (*Box, error) {
 	if old, ok := e.boxes[spec.Name]; ok && !old.terminal() {
 		e.mu.Unlock()
 		return nil, fmt.Errorf("box %q already exists", spec.Name)
+	}
+	if err := e.kvFreeLocked(spec); err != nil {
+		e.mu.Unlock()
+		return nil, err
 	}
 	if err := e.checkClaimsLocked(spec); err != nil {
 		e.mu.Unlock()

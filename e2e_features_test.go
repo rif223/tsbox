@@ -68,6 +68,61 @@ func TestSDKKVVersionsAndTTL(t *testing.T) {
 	}
 }
 
+// slowStore blocks DeleteStorage until release is closed.
+type slowStore struct {
+	*kvstore.FileStore
+	entered, release chan struct{}
+}
+
+func (s slowStore) DeleteStorage(ctx context.Context, storage string) error {
+	close(s.entered)
+	<-s.release
+	return s.FileStore.DeleteStorage(ctx, storage)
+}
+
+func TestDeleteKV(t *testing.T) {
+	store := slowStore{kvstore.NewFileStore(t.TempDir()), make(chan struct{}), make(chan struct{})}
+	e, _ := newEngine(t, WithKVStore(store))
+	ctx := context.Background()
+	spec := sdkBox(t, "sdk/kv2.ts", SDKUse{Name: "kv"})
+	spec.Storage = "" // the default: the box name
+	if _, err := e.Create(ctx, spec); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.DeleteKV(ctx, spec.Name); !errors.Is(err, ErrKVInUse) || !strings.Contains(err.Error(), spec.Name) {
+		t.Fatalf("box exists: %v", err)
+	}
+	if err := e.Remove(ctx, spec.Name, true); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- e.DeleteKV(ctx, spec.Name) }()
+	select {
+	case <-store.entered:
+	case err := <-done:
+		t.Fatalf("not deleted: %v", err)
+	}
+	_, err := e.Create(ctx, spec)
+	close(store.release)
+	if !errors.Is(err, ErrKVInUse) {
+		t.Fatalf("created while its data is being deleted: %v", err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Create(ctx, spec); err != nil {
+		t.Fatalf("afterwards: %v", err)
+	}
+	if err := e.DeleteKV(ctx, "../x"); !errors.Is(err, ErrKVInvalidName) {
+		t.Fatalf("invalid name: %v", err)
+	}
+
+	plain, _ := newEngine(t, WithKVStore(struct{ kvstore.Store }{store}))
+	if err := plain.DeleteKV(ctx, "a"); !errors.Is(err, ErrKVNotDeletable) {
+		t.Fatalf("store without Deleter: %v", err)
+	}
+}
+
 func TestKVReplacedProvider(t *testing.T) {
 	e, _ := newEngine(t, WithProvider("kv", logprov.Provider{}))
 	if _, err := e.KVNamespaces(context.Background()); !errors.Is(err, ErrKVUnavailable) {

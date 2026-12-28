@@ -57,12 +57,13 @@ expose it; put your own authenticated API in front for other users.
 | `GET` | `/v1/stats` | `?box&stream` | resource usage (with `stream` once per second) |
 | `GET` | `/v1/events` | `?since&box` | events (NDJSON stream) |
 
-### kv (read-only)
+### kv
 
 | Method | Path | Query | |
 |---|---|---|---|
 | `GET` | `/v1/kv` | | storage areas and scripts with data: keys, bytes, last change |
 | `GET` | `/v1/kv/{storage}/{script}` | `?after=&limit=` | entries page by page (value, version, expiry; ≤ 500 per page) |
+| `DELETE` | `/v1/kv/{storage}` | | delete the data of a storage area; `in_use` while a box uses it |
 
 ### SDKs
 
@@ -82,9 +83,9 @@ expose it; put your own authenticated API in front for other users.
 | `build` | 400 | the build failed (type error, missing import, SDK not activated) |
 | `not_found` | 404 | unknown box |
 | `conflict` | 409 | name taken, box running, … |
-| `in_use` | 409 | e.g. an SDK used by a running box |
+| `in_use` | 409 | e.g. an SDK used by a running box, a kv storage area used by a box |
 | `not_running` | 409 | the box is not running |
 | `quota` | 409 | tenant quota exceeded |
 | `internal` | 500 | anything else |
-| `not_supported` | 501 | e.g. a kv store without listing |
+| `not_supported` | 501 | e.g. a kv store without listing or deleting |
 | `timeout` | 504 | the operation timed out |

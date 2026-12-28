@@ -36,6 +36,14 @@ type Lister interface {
 	Namespaces(ctx context.Context) ([]NamespaceInfo, error)
 }
 
+// Deleter is implemented by stores that can delete a storage area. It is optional: without it, tsboxd cannot
+// delete stored data (DELETE /v1/kv/{storage} answers "not_supported").
+type Deleter interface {
+	// DeleteStorage deletes all namespaces of a storage area; one without data is not an error. The engine
+	// calls it only while no box uses the area. Versions may start again afterwards.
+	DeleteStorage(ctx context.Context, storage string) error
+}
+
 // Entry is a stored value.
 type Entry struct {
 	Value json.RawMessage

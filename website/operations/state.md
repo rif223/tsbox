@@ -36,8 +36,8 @@
 - Artifacts, build cache entries and work directories unused for **7 days** are removed (checked at most once per
   hour). Boxes keep their own artifact copies, so a removed entry only costs a rebuild.
 - Build contexts no box refers to any more are removed after 15 minutes (the grace between upload and create).
-- `tsbox rm` deletes the box directory (including logs). kv data stays – it belongs to the storage area; delete
-  `<state>/kv/<storage>/` by hand if you no longer need it.
+- `tsbox rm` deletes the box directory (including logs). kv data stays – it belongs to the storage area;
+  `tsbox rm --data` or [`DELETE /v1/kv/{storage}`](./kv-storage) deletes it too. Messages in trigger queues stay.
 
 ## Backups
 

@@ -119,7 +119,7 @@ Commands:
   logs [-f] [--since] <box>      logs of a box (from the log files)
   stats [--no-stream] [box]      live table: RAM, CPU, PIDs, restarts
   stop|start|restart <box>       stop, start, restart a box
-  rm [-f] <box>                  remove a box
+  rm [-f] [--data] <box>         remove a box (--data: with its kv data)
   inspect <box>                  specification and status (without secrets)
   update [flags] <box>           rebuild a box from its changed files or a new spec, then swap it
   emit <box> <topic> [json]      send a message to the scripts of a box (@tsbox/inbox)

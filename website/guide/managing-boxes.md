@@ -101,9 +101,10 @@ tsbox start bot           # rebuilds changed sources; passes env: secrets again
 tsbox restart bot
 tsbox rm bot              # only stopped boxes
 tsbox rm -f bot           # also running ones
+tsbox rm --data bot       # with its kv data
 ```
 
-All of them accept several box names. kv data survives `rm` – it belongs to the storage area.
+All of them accept several box names. kv data survives `rm` without `--data` – it belongs to the storage area.
 
 ## Updating a box
 
