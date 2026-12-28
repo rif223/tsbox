@@ -5,6 +5,8 @@ versions are the tags `v<version>` (see CONTRIBUTING.md, Releases).
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-28
+
 ### Added
 
 - **Deleting kv data:** `tsbox rm --data <box>` removes a box with the data of its storage area. Without the flag the
