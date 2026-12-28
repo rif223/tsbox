@@ -31,6 +31,7 @@ func (e *Engine) SDKCalls() []SDKCallCount
 func (e *Engine) Tenants() []TenantUsage
 func (e *Engine) KVNamespaces(ctx) ([]kvstore.NamespaceInfo, error)
 func (e *Engine) KVEntries(ctx, ns kvstore.Namespace, after string, limit int) ([]KVEntry, bool, error)
+func (e *Engine) DeleteKV(ctx, storage string) error
 func (e *Engine) DroppedEvents() uint64
 func (e *Engine) ReleaseSDK(name string) error
 ```
@@ -182,6 +183,7 @@ func (c *Client) Stats(ctx, box string, stream bool) iter.Seq2[[]StatsEntry, err
 func (c *Client) Events(ctx, since time.Time, box string) iter.Seq2[tsbox.Event, error]
 func (c *Client) Routes(ctx) (RouteList, error)
 func (c *Client) KVNamespaces(ctx) ([]kvstore.NamespaceInfo, error)
+func (c *Client) DeleteKV(ctx, storage string) error
 func (c *Client) KVEntries(ctx, storage, script, after string, limit int) (KVPage, error)
 func (c *Client) ReleaseSDK(ctx, name string) error
 func (c *Client) Shutdown(ctx) error
@@ -199,5 +201,5 @@ the core's upper limits (`MaxParamBytes`, `MaxResultBytes`, `MaxTimeout`, `MaxCo
 
 ## Package `kvstore`
 
-The storage interface of `@tsbox/kv` (`Store`, optional `Lister`) and the default `FileStore` – see
+The storage interface of `@tsbox/kv` (`Store`, optional `Lister` and `Deleter`) and the default `FileStore` – see
 [kv storage](/operations/kv-storage).

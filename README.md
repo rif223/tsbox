@@ -214,7 +214,7 @@ name per box put a reverse proxy in front of the gateway.
   `GET /v1/tenants` shows usage. The socket stays the only access to the API: put your own authenticated API in
   front of it for untrusted users.
 - **kv data:** `GET /v1/kv` lists what scripts stored (per storage area and script), `GET /v1/kv/{storage}/{script}`
-  returns the entries, read-only.
+  returns the entries, `DELETE /v1/kv/{storage}` (or `tsbox rm --data <box>`) deletes a storage area no box uses.
 - **Own kv storage:** embedding applications pass `tsbox.WithKVStore(myStore)` (interface `kvstore.Store`), e.g.
   to keep kv data in PostgreSQL.
 

@@ -335,6 +335,13 @@ func (c *Client) KVEntries(ctx context.Context, storage, script, after string, l
 	return p, c.call(ctx, http.MethodGet, path, nil, &p)
 }
 
+// DeleteKV deletes all kv data of a storage area (BoxSpec.Storage, by default the box name). The code "in_use"
+// means that a box still uses it, also a stopped one. An area without data is not an error; an older tsboxd
+// without this API answers with HTTP 404 or 405.
+func (c *Client) DeleteKV(ctx context.Context, storage string) error {
+	return c.call(ctx, http.MethodDelete, "/kv/"+url.PathEscape(storage), nil, nil)
+}
+
 // Stop stops a box; grace is the deadline for the scripts (0 = default).
 func (c *Client) Stop(ctx context.Context, name string, grace time.Duration) (Box, error) {
 	var b Box

@@ -126,11 +126,12 @@ Expired keys count as absent and no longer count against the quota. A write over
 ## Where the data lives
 
 Data belongs to the **storage area** (`--storage`, default: the script file's name for `tsbox run`, the box name
-otherwise) and the **script name**. It survives `tsbox rm` and `tsbox down`. Two boxes with the same storage area
+otherwise) and the **script name**. It survives `tsbox rm` (without `--data`) and `tsbox down`. Two boxes with the same storage area
 and script name share data.
 
 The default store keeps a snapshot `<state>/kv/<storage>/v2/<script>.json` plus a synced journal
 `<script>.log` (one line per change, compacted once larger than the snapshot). Embedding applications can replace it
 – e.g. with PostgreSQL – via `tsbox.WithKVStore`. See [kv storage](/operations/kv-storage).
 
-Operators can read the data through the API: `GET /v1/kv` and `GET /v1/kv/{storage}/{script}`.
+Operators can read the data through the API: `GET /v1/kv` and `GET /v1/kv/{storage}/{script}`; `DELETE /v1/kv/{storage}` deletes
+the data of a storage area no box uses.

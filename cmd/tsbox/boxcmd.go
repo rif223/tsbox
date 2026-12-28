@@ -1,12 +1,14 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/signal"
 	"slices"
@@ -353,12 +355,13 @@ func statsTable(out io.Writer, entries []client.StatsEntry) {
 func lifecycleCmd(cmd string, args []string) int {
 	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
 	grace := new(time.Duration)
-	force := new(bool)
+	force, data := new(bool), new(bool)
 	switch cmd {
 	case "stop", "restart":
 		fs.Var((*seconds)(grace), "t", "deadline for the scripts, e.g. 10s or 10 (seconds; default 5s)")
 	case "rm":
 		fs.BoolVar(force, "f", false, "also running boxes (stop them first)")
+		fs.BoolVar(data, "data", false, "also delete the kv data of their storage areas")
 	}
 	usageFor(fs, cmd+" [flags] <box> [<box> ...]")
 	names, ok := parseNames(fs, args, 1)
@@ -367,6 +370,7 @@ func lifecycleCmd(cmd string, args []string) int {
 	}
 	return withClient(func(ctx context.Context, c *client.Client) int {
 		code := 0
+		var areas []string // whose data goes too, once all boxes are gone: they may share one
 		for _, n := range names {
 			var err error
 			switch cmd {
@@ -377,7 +381,18 @@ func lifecycleCmd(cmd string, args []string) int {
 			case "restart":
 				_, err = c.Restart(ctx, n, *grace)
 			case "rm":
-				err = c.Remove(ctx, n, *force)
+				var in client.Inspect
+				if *data {
+					in, err = c.Inspect(ctx, n) // the storage area is unknown once the box is gone
+				}
+				if err == nil {
+					err = c.Remove(ctx, n, *force)
+				}
+				if err == nil && *data {
+					if s := cmp.Or(in.Spec.Storage, n); !slices.Contains(areas, s) {
+						areas = append(areas, s)
+					}
+				}
 			}
 			if err != nil {
 				fmt.Fprintf(os.Stderr, "tsbox %s %s: %v\n", cmd, n, err)
@@ -385,6 +400,17 @@ func lifecycleCmd(cmd string, args []string) int {
 				continue
 			}
 			fmt.Println(n)
+		}
+		for _, s := range areas {
+			err := c.DeleteKV(ctx, s)
+			var ae *client.Error
+			if errors.As(err, &ae) && (ae.Status == http.StatusNotFound || ae.Status == http.StatusMethodNotAllowed) {
+				err = errors.New("this tsboxd is too old to delete kv data")
+			}
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "tsbox rm: the boxes are removed, but the data of storage area %q was kept: %v\n", s, err)
+				code = 1
+			}
 		}
 		return code
 	})

@@ -5,6 +5,13 @@ versions are the tags `v<version>` (see CONTRIBUTING.md, Releases).
 
 ## [Unreleased]
 
+### Added
+
+- **Deleting kv data:** `tsbox rm --data <box>` removes a box with the data of its storage area. Without the flag the
+  data stays, as before. API: `DELETE /v1/kv/{storage}`, refused with `in_use` while a box uses the area, also a
+  stopped one; Go: `Engine.DeleteKV`, `client.DeleteKV`. Own kv stores support it with the optional interface
+  `kvstore.Deleter` (`FileStore` does); without it the answer is `not_supported`.
+
 ### Fixed
 
 - `tsbox setup` also named boxes without a restart policy as "do not run yet", although tsboxd never starts them on

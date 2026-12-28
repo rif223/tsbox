@@ -380,6 +380,9 @@ func invalid(err error) error {
 	if errors.As(err, &ae) {
 		return err
 	}
+	if errors.Is(err, tsbox.ErrKVInUse) {
+		return kvErr(err)
+	}
 	msg := err.Error()
 	if strings.Contains(msg, "environment variable") {
 		msg += " (tsboxd keeps env: secrets in memory only; \"tsbox start\" passes them again from the caller's environment)"

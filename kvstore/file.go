@@ -107,13 +107,16 @@ func (s *FileStore) Get(_ context.Context, ns Namespace, key string) (Entry, boo
 	return *e, true, nil
 }
 
-func (s *FileStore) Update(_ context.Context, ns Namespace, key string, quota int64, fn UpdateFunc) (*Entry, error) {
+func (s *FileStore) Update(ctx context.Context, ns Namespace, key string, quota int64, fn UpdateFunc) (*Entry, error) {
 	n, err := s.get(ns)
 	if err != nil {
 		return nil, err
 	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	if err := ctx.Err(); err != nil { // a late call of a box that is gone must not write again after DeleteStorage
+		return nil, err
+	}
 	if err := n.load(); err != nil {
 		return nil, err
 	}
@@ -400,10 +403,7 @@ func (n *fileNS) save() error {
 	if err := fsutil.Rename(tmp, n.path); err != nil {
 		return err
 	}
-	if d, err := os.Open(dir); err == nil { // makes the rename durable on Linux; a no-op error on Windows
-		_ = d.Sync()
-		_ = d.Close()
-	}
+	syncDir(dir)
 	n.snapSize = int64(len(b))
 	return nil
 }
@@ -494,6 +494,62 @@ func (s *FileStore) Namespaces(ctx context.Context) ([]NamespaceInfo, error) {
 		return out[i].Script < out[j].Script
 	})
 	return out, nil
+}
+
+// trashDir holds storage areas while they are deleted. No storage area can have this name (see validName).
+const trashDir = ".deleted"
+
+// DeleteStorage deletes a storage area with everything in its directory, also damaged files that were moved
+// aside. The directory is renamed first, so a crash never leaves a snapshot without its journal or the other
+// way round; the next DeleteStorage removes what an interrupted one left behind.
+func (s *FileStore) DeleteStorage(ctx context.Context, storage string) error {
+	if !validName(storage) {
+		return fmt.Errorf("kvstore: invalid storage area %q", storage)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	s.mu.Lock() // no new namespace meanwhile
+	defer s.mu.Unlock()
+	for ns, n := range s.ns {
+		if ns.Storage == storage {
+			n.mu.Lock()
+			defer n.mu.Unlock()
+		}
+	}
+	trash := filepath.Join(s.root, trashDir)
+	dir := filepath.Join(s.root, storage)
+	if _, err := os.Lstat(dir); err == nil {
+		if err := os.MkdirAll(trash, 0o700); err != nil {
+			return err
+		}
+		tmp, err := os.MkdirTemp(trash, "")
+		if err != nil {
+			return err
+		}
+		if err := fsutil.Rename(dir, filepath.Join(tmp, storage)); err != nil {
+			return err
+		}
+		syncDir(s.root)
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	// Reset instead of forgetting them: a call that already waits for the lock must not write to the same files
+	// as a newer one.
+	for ns, n := range s.ns {
+		if ns.Storage == storage {
+			n.loaded, n.data, n.seq, n.journalSize, n.snapSize = false, nil, 0, 0, 0
+		}
+	}
+	return fsutil.RemoveAllRetry(trash)
+}
+
+// syncDir makes a rename in dir durable on Linux; a no-op error on Windows.
+func syncDir(dir string) {
+	if d, err := os.Open(dir); err == nil {
+		_ = d.Sync()
+		_ = d.Close()
+	}
 }
 
 // validName is the rule for storage areas and script names ([a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}).

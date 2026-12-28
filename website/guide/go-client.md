@@ -58,6 +58,7 @@ sent along: `client.LookupEnv(spec)` collects the variables the spec references 
 | `Events(ctx, since, box)` | `events` (iterator) |
 | `Routes(ctx)` | `GET /v1/routes` |
 | `KVNamespaces(ctx)`, `KVEntries(ctx, storage, script, after, limit)` | `GET /v1/kv…` |
+| `DeleteKV(ctx, storage)` | `DELETE /v1/kv/{storage}` |
 | `ReleaseSDK(ctx, name)` | used by `tsbox sdk add/rm` |
 | `Shutdown(ctx)` | `tsbox daemon stop` |
 

@@ -800,6 +800,77 @@ func TestKVAPI(t *testing.T) {
 	}
 }
 
+// TestDeleteKVData: DELETE /v1/kv/{storage} and tsbox rm --data.
+func TestDeleteKVData(t *testing.T) {
+	c := newCLI(t)
+	run := func(name, storage string) {
+		t.Helper()
+		c.ok("run", "-d", "--name", name, "--sdk", "kv", "--storage", storage, "testdata/sdk/kv2.ts")
+	}
+	run("one", "shared")
+	run("two", "shared")
+	run("three", "alone")
+	cl := c.client()
+	defer func() { cl.Close() }()
+	ctx := context.Background()
+	areas := func() string {
+		t.Helper()
+		list, err := cl.KVNamespaces(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, n := range list {
+			out = append(out, n.Storage)
+		}
+		return strings.Join(out, ",")
+	}
+	for deadline := time.Now().Add(60 * time.Second); areas() != "alone,shared"; time.Sleep(100 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("areas %s", areas())
+		}
+	}
+	refused := func(storage, code string) {
+		t.Helper()
+		var ae *client.Error
+		if err := cl.DeleteKV(ctx, storage); !errors.As(err, &ae) || ae.Code != code {
+			t.Fatalf("delete %s: %v, want %s", storage, err, code)
+		}
+	}
+	refused("shared", "in_use")
+	refused("-bad", "invalid")
+
+	// Stopped boxes keep their data too, also after a restart of tsboxd, when the engine does not know them.
+	c.ok("stop", "one", "two", "three")
+	c.ok("daemon", "stop")
+	c.ok("ps")
+	cl.Close()
+	cl = c.client()
+	refused("alone", "in_use")
+
+	c.ok("rm", "three")
+	if got := areas(); got != "alone,shared" {
+		t.Fatalf("rm without --data: %s", got)
+	}
+	if err := cl.DeleteKV(ctx, "alone"); err != nil {
+		t.Fatal(err)
+	}
+	if got := areas(); got != "shared" {
+		t.Fatalf("after deleting alone: %s", got)
+	}
+	if out, errs, code := c.run("rm", "--data", "one"); code != 1 || !strings.Contains(out, "one") || !strings.Contains(errs, `used by box "two"`) {
+		t.Fatalf("shared area: %d %s %s", code, out, errs)
+	}
+	if got := areas(); got != "shared" {
+		t.Fatalf("shared data is gone: %q", got)
+	}
+	run("four", "shared")
+	c.ok("rm", "-f", "--data", "two", "four") // together they are the last users
+	if got := areas(); got != "" {
+		t.Fatalf("left: %s", got)
+	}
+}
+
 func TestRoutesAPI(t *testing.T) {
 	gl, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
