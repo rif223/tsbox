@@ -24,9 +24,9 @@ import (
 
 // Version of tsbox. Release builds set it from the tag (scripts/release.sh):
 //
-//	go build -ldflags "-X github.com/rif223/tsbox.Version=0.10.1" ./cmd/tsbox
+//	go build -ldflags "-X github.com/rif223/tsbox.Version=0.11.0" ./cmd/tsbox
 //
-// Without it the module version from the build info is used (go install github.com/rif223/tsbox/cmd/tsbox@v0.10.1,
+// Without it the module version from the build info is used (go install github.com/rif223/tsbox/cmd/tsbox@v0.11.0,
 // a program that requires tsbox, or the VCS stamp of a checkout); "dev" if there is none.
 var Version = "dev"
 
